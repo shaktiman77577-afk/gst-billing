@@ -275,7 +275,7 @@ export default function BillFormScreen() {
           businessId,
           invoiceId: editId,
           prefix: business.invoice_prefix,
-          invoiceNo: editId ? null : invoiceNo.trim() || null,
+          invoiceNo: invoiceNo.trim() || null,
           lines: valid,
           totals: finalTotals,
           draft,
@@ -372,7 +372,7 @@ export default function BillFormScreen() {
               setInvoiceNo(v);
               numberTouched.current = true;
             }}
-            editable={!editId && !isQuotation}
+            editable={!isQuotation}
             autoCapitalize="characters"
             autoCorrect={false}
             icon="document-text-outline"
