@@ -288,7 +288,10 @@ export async function saveInvoice(
     businessId: string;
     invoiceId: string | null;
     prefix: string;
-    /** Hand-typed bill number for a new bill (New Bill screen). Null/empty = auto-generate. */
+    /**
+     * Hand-typed bill number (New / Edit Bill screen). Null/empty = auto-generate
+     * for a new bill, keep the existing number when editing.
+     */
     invoiceNo?: string | null;
     draft: InvoiceDraft;
     lines: LineDraft[];
@@ -363,6 +366,40 @@ export async function saveInvoice(
         now,
         id,
       );
+
+      // Bill number changed by hand on the Edit Bill screen.
+      const typed = params.invoiceNo?.trim();
+      const current = await db.getFirstAsync<{ invoice_no: string; prefix: string }>(
+        'SELECT invoice_no, prefix FROM invoices WHERE id = ?',
+        id,
+      );
+      if (typed && current && typed !== current.invoice_no) {
+        // Same rule as a new bill: a number is never reused. Throwing here
+        // rolls back the whole edit.
+        const dup = await db.getFirstAsync<{ id: string }>(
+          'SELECT id FROM invoices WHERE business_id = ? AND invoice_no = ? AND id != ?',
+          businessId,
+          typed,
+          id,
+        );
+        if (dup) throw new Error(DUPLICATE_INVOICE_NO);
+        const parsed = parseTypedInvoiceNo(typed);
+        await db.runAsync(
+          'UPDATE invoices SET invoice_no = ?, prefix = ?, fy = ?, seq = ? WHERE id = ?',
+          typed,
+          parsed?.prefix || current.prefix,
+          financialYear(draft.invoiceDate),
+          parsed?.seq ?? 0,
+          id,
+        );
+        // Credit notes / sales returns made against this bill show its number.
+        await db.runAsync(
+          'UPDATE invoices SET ref_invoice_no = ?, updated_at = ? WHERE ref_invoice_id = ?',
+          typed,
+          now,
+          id,
+        );
+      }
     } else {
       // New bill: use the hand-typed number when given, else auto-generate.
       // The FY segment always comes from the bill date (back-dated bills land
