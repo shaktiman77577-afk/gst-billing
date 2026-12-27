@@ -12,26 +12,26 @@ import { Button, Card } from '../../src/components/ui';
 import { useApp } from '../../src/context/AppContext';
 import { stateName } from '../../src/data/states';
 import { formatQty } from '../../src/db/items';
-import { cancelInvoice, getInvoice, Invoice, InvoiceLine } from '../../src/db/invoices';
+import { cancelInvoice, getInvoice, Invoice, InvoiceLine, isLiveInvoice } from '../../src/db/invoices';
 import { convertProformaToBill } from '../../src/db/proformas';
+import { useBillActions } from '../../src/hooks/useBillActions';
 import { useBusiness } from '../../src/hooks/useBusiness';
-import { useMembership } from '../../src/hooks/useMembership';
 import { formatDate } from '../../src/lib/dates';
 import { amountInWords } from '../../src/lib/gst';
 import { formatPaise } from '../../src/lib/money';
-import { billWhatsappText, invoiceHtml, printBill, sharePdf, sharePdfOnWhatsApp } from '../../src/pdf/share';
 import { colors, radius, text } from '../../src/theme';
 
 type Data = { invoice: Invoice; lines: InvoiceLine[] };
 
 export default function ProformaDetailScreen() {
   const db = useSQLiteContext();
-  const { t, businessId, language } = useApp();
+  const { t, businessId } = useApp();
   const business = useBusiness();
-  const isPro = useMembership().status === 'pro';
   const { id } = useLocalSearchParams<{ id: string }>();
   const [data, setData] = useState<Data | null>(null);
-  const [busy, setBusy] = useState<'share' | 'print' | 'whatsapp' | 'convert' | null>(null);
+  const [converted, setConverted] = useState(false);
+  const [converting, setConverting] = useState(false);
+  const { busy, run } = useBillActions(business, data);
 
   const load = useCallback(async () => {
     const d = await getInvoice(db, id);
@@ -40,8 +40,9 @@ export default function ProformaDetailScreen() {
       router.back();
       return;
     }
+    setConverted(await isLiveInvoice(db, d.invoice.ref_invoice_id));
     setData(d);
-  }, [db, id, router, t]);
+  }, [db, id, t]);
 
   useFocusEffect(
     useCallback(() => {
@@ -52,46 +53,11 @@ export default function ProformaDetailScreen() {
   if (!data) return <View style={styles.flex} />;
   const { invoice: inv, lines } = data;
   const cancelled = !!inv.cancelled_at;
-  const converted = !!inv.ref_invoice_id;
   const hasTax = inv.cgst_paise + inv.sgst_paise + inv.igst_paise > 0;
-
-  const run = async (kind: 'share' | 'print') => {
-    if (!business) return;
-    setBusy(kind);
-    try {
-      const html = invoiceHtml(business, inv, lines, { isPro });
-      if (kind === 'share') await sharePdf(html, inv.invoice_no);
-      else await printBill(html);
-    } catch (e) {
-      if (!/cancel/i.test(String((e as Error)?.message ?? e))) AppAlert.alert(t('appName'), t('pdfError'));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const onWhatsapp = async () => {
-    if (!business) return;
-    setBusy('whatsapp');
-    try {
-      const html = invoiceHtml(business, inv, lines, { isPro });
-      const caption = billWhatsappText(t as (key: string) => string, {
-        name: inv.party_name,
-        no: inv.invoice_no,
-        date: formatDate(inv.invoice_date),
-        amount: formatPaise(inv.total_paise),
-        business: business.name,
-      });
-      await sharePdfOnWhatsApp(html, inv.invoice_no, inv.party_phone, caption);
-    } catch (e) {
-      if (!/cancel/i.test(String((e as Error)?.message ?? e))) AppAlert.alert(t('appName'), t('pdfError'));
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const onConvert = async () => {
     if (!business || !businessId) return;
-    setBusy('convert');
+    setConverting(true);
     try {
       const billId = await convertProformaToBill(db, {
         businessId,
@@ -100,11 +66,11 @@ export default function ProformaDetailScreen() {
         gstRegistered: business.gst_registered === 1,
         stateCode: business.state_code,
       });
-      router.replace(`/bill/${billId}`);
+      router.replace({ pathname: '/bill/saved', params: { id: billId } });
     } catch (e) {
       AppAlert.alert(t('appName'), `${t('somethingWrong')} (${String((e as Error)?.message ?? e)})`);
     } finally {
-      setBusy(null);
+      setConverting(false);
     }
   };
 
@@ -238,8 +204,9 @@ export default function ProformaDetailScreen() {
           ) : null}
 
           {/* Actions */}
+          <Card>
           <View style={styles.actions}>
-            {!cancelled ? (
+            {!cancelled && !converted ? (
               <View style={styles.flexOnly}>
                 <Button
                   variant="outline"
@@ -279,7 +246,7 @@ export default function ProformaDetailScreen() {
           </View>
           {!cancelled ? (
             <Pressable
-              onPress={onWhatsapp}
+              onPress={() => run('whatsapp')}
               disabled={busy === 'whatsapp'}
               style={({ pressed }) => [styles.wa, pressed && { opacity: 0.85 }, busy === 'whatsapp' && { opacity: 0.7 }]}
             >
@@ -298,12 +265,13 @@ export default function ProformaDetailScreen() {
               icon="document-text"
               label={t('pf_convertToInvoice')}
               onPress={onConvert}
-              loading={busy === 'convert'}
+              loading={converting}
             />
           ) : null}
           {!cancelled ? (
             <Button variant="danger" icon="close-circle-outline" label={t('pf_cancelProforma')} onPress={onCancel} />
           ) : null}
+          </Card>
         </ScrollView>
       </SafeAreaView>
     </View>
@@ -342,7 +310,7 @@ const styles = StyleSheet.create({
   },
   cancelText: { fontSize: 14, fontWeight: '700', color: colors.muted },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
-  docType: { fontSize: text.sm, fontWeight: '500', color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.4 },
+  docType: { fontSize: text.sm, fontWeight: '500', color: colors.muted },
   total: { fontSize: text.xl, fontWeight: '700', color: colors.primary },
   strike: { textDecorationLine: 'line-through', color: colors.faint },
   words: { fontSize: text.xs, color: colors.faint, fontStyle: 'italic', marginTop: -6 },
@@ -350,7 +318,7 @@ const styles = StyleSheet.create({
   metaItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   refLink: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
   refText: { fontSize: 14, fontWeight: '700', color: colors.primary },
-  cardLabel: { fontSize: text.xs, fontWeight: '500', color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.4 },
+  cardLabel: { fontSize: text.xs, fontWeight: '500', color: colors.muted },
   partyName: { fontSize: text.md, fontWeight: '700', color: colors.text, marginTop: -6 },
   meta: { fontSize: text.sm, color: colors.muted },
   line: {
@@ -368,11 +336,9 @@ const styles = StyleSheet.create({
   divider: { height: 1, backgroundColor: colors.border },
   actions: { flexDirection: 'row', gap: 12 },
   wa: {
-    minHeight: 44,
+    minHeight: 52,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.card,
+    backgroundColor: '#E4F4E9',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

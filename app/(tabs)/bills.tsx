@@ -1,187 +1,163 @@
-import { router, useFocusEffect } from 'expo-router';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useMemo, useState } from 'react';
-import { ScrollView, SectionList, StyleSheet, View } from 'react-native';
-import { Text } from '../../src/components/Text';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BillRow } from '../../src/components/BillRow';
-import { DateRangeButton } from '../../src/components/DateRangeButton';
 import { DateRangePicker } from '../../src/components/DateRangePicker';
 import { EmptyState } from '../../src/components/EmptyState';
-import { Fab } from '../../src/components/Fab';
 import { Header } from '../../src/components/Header';
 import { SearchBar } from '../../src/components/SearchBar';
-import { Chips, Overline } from '../../src/components/ui';
+import { Text } from '../../src/components/Text';
 import { useApp } from '../../src/context/AppContext';
-import { getOverdueInvoices } from '../../src/lib/alerts';
-import { formatDate, fromIsoDate, toIsoDate, todayIso } from '../../src/lib/dates';
+import { BillFilter, BillListItem, BillQuery, billTotals, searchBills } from '../../src/db/invoices';
+import { StringKey } from '../../src/i18n/strings';
+import { DateRange, DR_PRESET_LABELS } from '../../src/lib/dateRange';
+import { todayIso } from '../../src/lib/dates';
 import { formatPaise } from '../../src/lib/money';
-import { DateRange } from '../../src/lib/dateRange';
-import { InvoiceListRow, InvoiceStatus, isReturnKind, listInvoices } from '../../src/db/invoices';
 import { colors, radius, spacing, tabular, text } from '../../src/theme';
 
-type Filter = 'all' | InvoiceStatus | 'credit_note' | 'sales_return' | 'overdue' | 'quotation';
+const PAGE = 60;
+type DocKind = 'sale' | 'quotation' | 'return' | 'cancelled';
+const KINDS: { id: DocKind; label: StringKey }[] = [
+  { id: 'sale', label: 'v3_typeSale' },
+  { id: 'quotation', label: 'v3_typeQuotes' },
+  { id: 'return', label: 'v3_typeReturns' },
+  { id: 'cancelled', label: 'v3_typeCancelled' },
+];
+type Tab = 'all' | 'due' | 'overdue' | 'paid';
+const TABS: { id: Tab; label: StringKey }[] = [
+  { id: 'all', label: 'all' },
+  { id: 'due', label: 'v3_filterDue' },
+  { id: 'overdue', label: 'v3_filterOverdue' },
+  { id: 'paid', label: 'paid' },
+];
 
 export default function BillsScreen() {
   const db = useSQLiteContext();
-  const { t, businessId, language } = useApp();
-  const [bills, setBills] = useState<InvoiceListRow[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const insets = useSafeAreaInsets();
+  const { t, businessId } = useApp();
+  const params = useLocalSearchParams<{ kind?: string; at?: string }>();
+  const [kind, setKind] = useState<DocKind>('sale');
+  const [tab, setTab] = useState<Tab>('all');
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
-  const [overdueIds, setOverdueIds] = useState<Set<string>>(new Set());
-  // Last chosen range for this screen (useState only — no schema changes).
-  const [billRange, setBillRange] = useState<DateRange | null>(null);
+  const [search, setSearch] = useState('');
+  const [range, setRange] = useState<DateRange | null>(null);
+  const [rows, setRows] = useState<BillListItem[]>([]);
+  const [totals, setTotals] = useState({ count: 0, total: 0, due: 0 });
+  const [loaded, setLoaded] = useState(false);
+  const [more, setMore] = useState(false);
   const [rangeSheet, setRangeSheet] = useState(false);
+  const [kindSheet, setKindSheet] = useState(false);
+  const run = useRef(0); // answers of an older filter are dropped
+  const size = useRef(PAGE);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(query), 200);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  // "Quotations" in the menu opens this list on that type.
+  useEffect(() => {
+    if (params.kind === 'quotation') setKind('quotation');
+  }, [params.kind, params.at]);
+
+  const filter: BillFilter = kind === 'sale' ? tab : kind;
+  const load = useCallback(
+    async (limit: number) => {
+      if (!businessId) return;
+      const me = ++run.current;
+      const q: BillQuery = { filter, search, from: range?.from, to: range?.to, today: todayIso() };
+      const [list, sum] = await Promise.all([searchBills(db, businessId, q, limit), billTotals(db, businessId, q)]);
+      if (me !== run.current) return;
+      size.current = limit;
+      setRows(list);
+      setTotals(sum);
+      setMore(list.length < sum.count);
+      setLoaded(true);
+    },
+    [db, businessId, filter, search, range],
+  );
 
   useFocusEffect(
     useCallback(() => {
-      if (!businessId) return;
-      listInvoices(db, businessId).then((rows) => {
-        setBills(rows);
-        setLoaded(true);
-      });
-      // Overdue needs due_date, which listInvoices doesn't return —
-      // resolve the matching ids once per focus instead.
-      getOverdueInvoices(db, businessId, todayIso()).then((rows) =>
-        setOverdueIds(new Set(rows.map((r) => r.id))),
-      );
-    }, [db, businessId]),
+      void load(PAGE);
+    }, [load]),
   );
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return bills.filter(
-      (b) =>
-        ((filter === 'all' && b.doc_type !== 'proforma') ||
-          (filter === 'overdue'
-            ? overdueIds.has(b.id)
-            : filter === 'credit_note'
-              ? isReturnKind(b.kind)
-              : filter === 'sales_return'
-                ? b.kind === 'sales_return'
-              : filter === 'quotation'
-                ? b.doc_type === 'quotation'
-                : b.kind === 'invoice' && b.doc_type !== 'quotation' && b.doc_type !== 'delivery_challan' && b.doc_type !== 'proforma' && b.status === filter)) &&
-        (!billRange || (b.invoice_date >= billRange.from && b.invoice_date <= billRange.to)) &&
-        (!q || b.party_name.toLowerCase().includes(q) || b.invoice_no.toLowerCase().includes(q)),
-    );
-  }, [bills, query, filter, overdueIds, billRange]);
-
-  // Only real sales bills count towards money totals (not quotations,
-  // challans, proformas, returns or cancelled bills).
-  const isSale = (b: InvoiceListRow) =>
-    b.kind === 'invoice' &&
-    b.status !== 'cancelled' &&
-    b.doc_type !== 'quotation' &&
-    b.doc_type !== 'delivery_challan' &&
-    b.doc_type !== 'proforma';
-
-  const summary = useMemo(() => {
-    let sales = 0;
-    let received = 0;
-    let pending = 0;
-    for (const b of visible) {
-      if (!isSale(b)) continue;
-      sales += b.total_paise;
-      received += b.received_paise;
-      pending += Math.max(b.total_paise - b.received_paise - b.credited_paise, 0);
-    }
-    return { sales, received, pending };
-  }, [visible]);
-
-  // Bills grouped by date, newest first (listInvoices is already sorted).
-  const sections = useMemo(() => {
-    const today = todayIso();
-    const y = fromIsoDate(today);
-    y.setDate(y.getDate() - 1);
-    const yesterday = toIsoDate(y);
-    const out: { key: string; title: string; total: number; data: InvoiceListRow[] }[] = [];
-    for (const b of visible) {
-      let sec = out[out.length - 1];
-      if (!sec || sec.key !== b.invoice_date) {
-        const title =
-          b.invoice_date === today
-            ? `${t('dr_preset_today')} · ${formatDate(b.invoice_date)}`
-            : b.invoice_date === yesterday
-              ? `${t('dr_preset_yesterday')} · ${formatDate(b.invoice_date)}`
-              : formatDate(b.invoice_date);
-        sec = { key: b.invoice_date, title, total: 0, data: [] };
-        out.push(sec);
-      }
-      sec.data.push(b);
-      if (isSale(b)) sec.total += b.total_paise;
-    }
-    return out;
-  }, [visible, t]);
+  const plain = !search && !range;
 
   return (
     <View style={styles.flex}>
       <StatusBar style="dark" />
-      <Header
-        title={t('tabBills')}
-        right={
-          bills.length > 0 ? (
-            <DateRangeButton range={billRange} onPress={() => setRangeSheet(true)} onClear={() => setBillRange(null)} />
-          ) : undefined
-        }
-      >
+      <Header title={kind === 'sale' ? t('tabBills') : t(KINDS.find((k) => k.id === kind)!.label)}>
         <SearchBar value={query} onChange={setQuery} placeholder={t('searchBills')} />
-        {bills.length > 0 ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
-            <Chips
-              options={[
-                { value: 'all', label: t('all') },
-                { value: 'unpaid', label: t('unpaid') },
-                { value: 'overdue', label: t('a_overdue') },
-                { value: 'partial', label: t('partial') },
-                { value: 'paid', label: t('paid') },
-                { value: 'credit_note', label: t('creditNotes') },
-                { value: 'sales_return', label: t('salesReturns') },
-                { value: 'quotation', label: t('q_quotations') },
-                { value: 'cancelled', label: t('cancelled') },
-              ]}
-              value={filter}
-              onChange={setFilter}
-            />
-          </ScrollView>
+        <View style={styles.pickRow}>
+          <PickButton label={t(KINDS.find((k) => k.id === kind)!.label)} onPress={() => setKindSheet(true)} />
+          <PickButton
+            icon="calendar-outline"
+            label={range ? t(DR_PRESET_LABELS[range.preset]) : t('dr_filter')}
+            onPress={() => setRangeSheet(true)}
+            onClear={range ? () => setRange(null) : undefined}
+          />
+        </View>
+        {kind === 'sale' ? (
+          <View style={styles.tabs} accessibilityRole="tablist">
+            {TABS.map((x) => {
+              const on = x.id === tab;
+              return (
+                <Pressable
+                  key={x.id}
+                  onPress={() => setTab(x.id)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: on }}
+                  style={[styles.tab, on && styles.tabOn]}
+                >
+                  <Text style={[styles.tabText, on && { color: colors.white }]} numberOfLines={1}>
+                    {t(x.label)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         ) : null}
       </Header>
-      <SectionList
-        sections={sections}
+
+      <FlatList
+        data={rows}
         keyExtractor={(b) => b.id}
         contentContainerStyle={styles.list}
         keyboardShouldPersistTaps="handled"
-        stickySectionHeadersEnabled={false}
+        initialNumToRender={12}
+        onEndReachedThreshold={0.6}
+        onEndReached={() => {
+          if (more) void load(size.current + PAGE);
+        }}
         ListHeaderComponent={
-          summary.sales > 0 ? (
+          totals.count > 0 ? (
             <View style={styles.summary}>
-              <SummaryTile label={t('v2_sales')} value={formatPaise(summary.sales)} />
-              <SummaryTile label={t('v2_received')} value={formatPaise(summary.received)} color={colors.success} />
-              <SummaryTile label={t('v2_pending')} value={formatPaise(summary.pending)} color={colors.danger} />
+              <Text style={styles.count}>
+                {(kind === 'sale' ? t('v3_countBills') : t('v3_countDocs')).replace('{n}', String(totals.count))}
+                {kind === 'sale' ? `, ${formatPaise(totals.total)}` : ''}
+              </Text>
+              {kind === 'sale' ? (
+                <Text style={styles.due}>
+                  {totals.due > 0 ? t('v3_dueTotal').replace('{amount}', formatPaise(totals.due)) : t('v3_nothingDue')}
+                </Text>
+              ) : null}
             </View>
           ) : null
         }
-        renderSectionHeader={({ section }) => (
-          <View style={styles.sectionHead}>
-            <Overline>{section.title}</Overline>
-            {section.total > 0 ? <Text style={styles.sectionTotal}>{formatPaise(section.total)}</Text> : null}
-          </View>
-        )}
-        renderItem={({ item, index, section }) => (
-          <View
-            style={[
-              styles.row,
-              index === 0 && styles.rowFirst,
-              index === section.data.length - 1 ? styles.rowLast : styles.rowDivider,
-            ]}
-          >
+        renderItem={({ item, index }) => (
+          <View style={[styles.row, index === 0 && styles.rowFirst, index === rows.length - 1 ? styles.rowLast : styles.rowSep]}>
             <BillRow bill={item} flat />
           </View>
         )}
         ListEmptyComponent={
           loaded ? (
-            bills.length === 0 ? (
+            plain && tab === 'all' && kind === 'sale' ? (
               <EmptyState icon="receipt-outline" title={t('noBillsYet')} hint={t('noBillsHint')} />
             ) : (
               <EmptyState icon="search-outline" title={t('noBillsFound')} hint="" />
@@ -189,67 +165,89 @@ export default function BillsScreen() {
           ) : null
         }
       />
-      <Fab label={t('newBill')} onPress={() => router.push('/bill/new')} />
+
       <DateRangePicker
         visible={rangeSheet}
         onClose={() => setRangeSheet(false)}
-        value={billRange}
+        value={range}
         onApply={(r) => {
-          setBillRange(r);
+          setRange(r);
           setRangeSheet(false);
         }}
       />
+      <Modal visible={kindSheet} transparent animationType="fade" onRequestClose={() => setKindSheet(false)} statusBarTranslucent navigationBarTranslucent>
+        <Pressable style={styles.backdrop} onPress={() => setKindSheet(false)}>
+          <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+            {KINDS.map((k) => (
+              <Pressable
+                key={k.id}
+                onPress={() => {
+                  setKind(k.id);
+                  setKindSheet(false);
+                }}
+                style={({ pressed }) => [styles.sheetRow, pressed && { opacity: 0.6 }]}
+              >
+                <Text style={[styles.sheetText, k.id === kind && { fontWeight: '700', color: colors.primary }]}>{t(k.label)}</Text>
+                {k.id === kind ? <Ionicons name="checkmark" size={20} color={colors.primary} /> : null}
+              </Pressable>
+            ))}
+          </View>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
 
-function SummaryTile({ label, value, color }: { label: string; value: string; color?: string }) {
+function PickButton({
+  label,
+  icon,
+  onPress,
+  onClear,
+}: {
+  label: string;
+  icon?: 'calendar-outline';
+  onPress: () => void;
+  onClear?: () => void;
+}) {
   return (
-    <View style={styles.tile}>
-      <Text style={styles.tileLabel} numberOfLines={1}>
-        {label}
-      </Text>
-      <Text style={[styles.tileValue, color ? { color } : null]} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Text>
+    <View style={styles.pick}>
+      <Pressable onPress={onPress} style={({ pressed }) => [styles.pickMain, pressed && { opacity: 0.6 }]}>
+        {icon ? <Ionicons name={icon} size={17} color={colors.primary} /> : null}
+        <Text style={styles.pickText} numberOfLines={1}>
+          {label}
+        </Text>
+        {onClear ? null : <Ionicons name="chevron-down" size={15} color={colors.primary} />}
+      </Pressable>
+      {onClear ? (
+        <Pressable onPress={onClear} hitSlop={8} style={styles.pickClear}>
+          <Ionicons name="close-circle" size={19} color={colors.primary} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
-  list: { padding: spacing.lg, paddingBottom: 100 },
-  chipsRow: { paddingRight: spacing.lg },
-  summary: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.xs },
-  tile: {
-    flex: 1,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md + 2,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    gap: 2,
-  },
-  tileLabel: { fontSize: text.xs, lineHeight: 16, color: colors.muted },
-  tileValue: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: colors.text, ...tabular },
-  sectionHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.lg,
-    marginBottom: spacing.sm,
-  },
-  sectionTotal: { fontSize: text.xs, color: colors.muted, ...tabular },
-  row: {
-    backgroundColor: colors.card,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 2,
-  },
-  rowFirst: { borderTopWidth: 1, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
-  rowLast: { borderBottomWidth: 1, borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
-  rowDivider: { borderBottomWidth: 1, borderBottomColor: colors.divider },
+  pickRow: { flexDirection: 'row', gap: 8 },
+  pick: { flex: 1, flexDirection: 'row', alignItems: 'center', height: 44, borderRadius: radius.md, backgroundColor: colors.primarySoft },
+  pickMain: { flex: 1, height: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
+  pickText: { flex: 1, fontSize: text.sm, fontWeight: '700', color: colors.primary },
+  pickClear: { paddingRight: 12 },
+  tabs: { flexDirection: 'row', gap: 8 },
+  tab: { flex: 1, height: 44, borderRadius: radius.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  tabOn: { backgroundColor: colors.primary },
+  tabText: { fontSize: text.sm, fontWeight: '700', color: colors.text },
+  list: { padding: spacing.lg, paddingBottom: 32 },
+  summary: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
+  count: { flexShrink: 1, fontSize: text.md, lineHeight: 21, color: colors.textSecondary, ...tabular },
+  due: { fontSize: text.md, lineHeight: 21, fontWeight: '700', color: colors.text, ...tabular },
+  row: { backgroundColor: colors.card, paddingHorizontal: 16 },
+  rowFirst: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
+  rowLast: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
+  rowSep: { borderBottomWidth: 1, borderBottomColor: colors.divider },
+  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15,23,42,0.55)' },
+  sheet: { backgroundColor: colors.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingHorizontal: 20, paddingTop: 12 },
+  sheetRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 54 },
+  sheetText: { fontSize: 17, color: colors.text },
 });

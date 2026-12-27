@@ -7,7 +7,7 @@ import { formatQty, GST_RATES, roundQty } from '../db/items';
 import { LineDraft } from '../db/invoices';
 import { LineResult } from '../lib/gst';
 import { formatPaise, paiseToInput, toPaise } from '../lib/money';
-import { colors, radius, text } from '../theme';
+import { colors, radius, tabular, text } from '../theme';
 import { Chips } from './ui';
 
 type Props = {
@@ -21,57 +21,87 @@ type Props = {
 // Quantity accepts up to 3 decimals (e.g. 1.24 KG). Shared with ItemPicker.
 export const QTY_PATTERN = /^\d*\.?\d{0,3}$/;
 
+const discountText = (l: LineDraft) =>
+  l.discountValue ? (l.discountType === 'amt' ? paiseToInput(l.discountValue) : String(l.discountValue)) : '';
+
+/** One item on a bill: name and amount on the left, quantity on the right. Tap the name to change rate, discount or GST. */
 export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Props) {
   const { t } = useApp();
   const [open, setOpen] = useState(false);
   const [qtyText, setQtyText] = useState(formatQty(line.qty));
   const [rateText, setRateText] = useState(paiseToInput(line.ratePaise));
-  const [discText, setDiscText] = useState(
-    line.discountValue ? (line.discountType === 'amt' ? paiseToInput(line.discountValue) : String(line.discountValue)) : '',
-  );
+  const [discText, setDiscText] = useState(discountText(line));
 
-  // Qty can also change from the item picker; keep the box in sync.
+  // Qty and discount can also change from outside (item picker, "discount on
+  // all items"); keep the boxes in sync without disturbing typing.
   useEffect(() => {
     setQtyText((txt) => (Number(txt) === line.qty ? txt : formatQty(line.qty)));
   }, [line.qty]);
+  useEffect(() => {
+    setDiscText((txt) => {
+      const typed = line.discountType === 'amt' ? (toPaise(txt) ?? 0) : Number(txt) || 0;
+      return typed === line.discountValue ? txt : discountText(line);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [line.discountValue, line.discountType]);
 
-  // Keep the qty box in sync when +/- buttons are used.
-  const setQty = (q: number) => {
-    const next = Math.max(0, roundQty(q));
+  const step = (d: number) => {
+    const next = roundQty(line.qty + d);
+    if (next <= 0) return; // the last one is taken off with the bin, never by accident
     setQtyText(formatQty(next));
     onChange({ qty: next });
   };
 
-  const onDiscount = (text: string, type = line.discountType) => {
-    setDiscText(text);
+  const onDiscount = (value: string, type = line.discountType) => {
+    setDiscText(value);
     if (type === 'pct') {
-      const n = Number(text);
+      const n = Number(value);
       onChange({ discountType: 'pct', discountValue: Number.isFinite(n) ? Math.min(Math.max(n, 0), 100) : 0 });
     } else {
-      onChange({ discountType: 'amt', discountValue: toPaise(text) ?? 0 });
+      onChange({ discountType: 'amt', discountValue: toPaise(value) ?? 0 });
     }
   };
 
+  const sub = [
+    t('v3_perUnit').replace('{rate}', formatPaise(line.ratePaise)).replace('{unit}', line.unit),
+    applyGst && line.gstRate > 0
+      ? (line.rateWithTax ? t('v3_gstIncl') : t('v3_gstExtra')).replace('{rate}', String(line.gstRate))
+      : null,
+    result.discountPaise > 0 ? t('v3_discountShort').replace('{amount}', formatPaise(result.discountPaise)) : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
   return (
-    <View style={styles.card}>
+    <View style={styles.wrap}>
       <View style={styles.top}>
-        <View style={styles.flex}>
+        <Pressable
+          onPress={() => setOpen((o) => !o)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          style={({ pressed }) => [styles.info, pressed && { opacity: 0.7 }]}
+        >
           <Text style={styles.name} numberOfLines={2}>
             {line.name}
           </Text>
-          <Text style={styles.sub}>
-            {formatPaise(line.ratePaise)} × {formatQty(line.qty)} {line.unit}
-            {applyGst ? ` · GST ${line.gstRate}%` : ''}
-            {result.discountPaise > 0 ? ` · −${formatPaise(result.discountPaise)}` : ''}
-          </Text>
-        </View>
-        <Text style={styles.amount}>{formatPaise(result.amountPaise)}</Text>
-      </View>
-
-      <View style={styles.controls}>
+          <Text style={styles.sub}>{sub}</Text>
+          <View style={styles.amountRow}>
+            <Text style={styles.amount}>{formatPaise(result.amountPaise)}</Text>
+            <Text style={styles.edit}>{t('edit')}</Text>
+            <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={15} color={colors.primary} />
+          </View>
+        </Pressable>
         <View style={styles.stepper}>
-          <Pressable onPress={() => setQty(line.qty - 1)} hitSlop={10} style={styles.stepBtn}>
-            <Ionicons name="remove" size={18} color={colors.primary} />
+          <Pressable
+            onPress={() => (line.qty > 1 ? step(-1) : onRemove())}
+            accessibilityLabel={line.qty > 1 ? `${t('v3_less')} ${line.name}` : `${t('v3_removeItem')} ${line.name}`}
+            style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.6 }]}
+          >
+            <Ionicons
+              name={line.qty > 1 ? 'remove' : 'trash-outline'}
+              size={line.qty > 1 ? 22 : 19}
+              color={line.qty > 1 ? colors.primary : colors.danger}
+            />
           </Pressable>
           <TextInput
             value={qtyText}
@@ -84,18 +114,14 @@ export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Pro
             style={styles.qtyInput}
             selectTextOnFocus
           />
-          <Pressable onPress={() => setQty(line.qty + 1)} hitSlop={10} style={styles.stepBtn}>
-            <Ionicons name="add" size={18} color={colors.primary} />
+          <Pressable
+            onPress={() => step(1)}
+            accessibilityLabel={`${t('v3_more')} ${line.name}`}
+            style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.6 }]}
+          >
+            <Ionicons name="add" size={22} color={colors.primary} />
           </Pressable>
         </View>
-        <View style={styles.flex} />
-        <Pressable onPress={() => setOpen((o) => !o)} hitSlop={10} style={styles.linkBtn}>
-          <Ionicons name={open ? 'chevron-up' : 'create-outline'} size={16} color={colors.primary} />
-          <Text style={styles.link}>{t('edit')}</Text>
-        </Pressable>
-        <Pressable onPress={onRemove} hitSlop={10} style={styles.linkBtn}>
-          <Ionicons name="trash-outline" size={18} color={colors.danger} />
-        </Pressable>
       </View>
 
       {open ? (
@@ -132,20 +158,13 @@ export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Pro
                   style={styles.unitToggle}
                 >
                   <Text style={styles.unitText}>{line.discountType === 'pct' ? '%' : '₹'}</Text>
+                  <Ionicons name="swap-horizontal" size={13} color={colors.primary} />
                 </Pressable>
               </View>
             </View>
           </View>
           {applyGst ? (
             <>
-              <Chips
-                options={[
-                  { value: 'with', label: t('withTax') },
-                  { value: 'without', label: t('withoutTax') },
-                ]}
-                value={line.rateWithTax ? 'with' : 'without'}
-                onChange={(v) => onChange({ rateWithTax: v === 'with' })}
-              />
               <Text style={styles.label}>{t('gstRate')}</Text>
               <Chips
                 options={[...new Set([...GST_RATES, line.gstRate])]
@@ -154,8 +173,20 @@ export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Pro
                 value={String(line.gstRate)}
                 onChange={(v) => onChange({ gstRate: Number(v) })}
               />
+              <Chips
+                options={[
+                  { value: 'with', label: t('withTax') },
+                  { value: 'without', label: t('withoutTax') },
+                ]}
+                value={line.rateWithTax ? 'with' : 'without'}
+                onChange={(v) => onChange({ rateWithTax: v === 'with' })}
+              />
             </>
           ) : null}
+          <Pressable onPress={onRemove} style={({ pressed }) => [styles.remove, pressed && { opacity: 0.6 }]}>
+            <Ionicons name="trash-outline" size={17} color={colors.danger} />
+            <Text style={styles.removeText}>{t('v3_removeItem')}</Text>
+          </Pressable>
         </View>
       ) : null}
     </View>
@@ -163,66 +194,48 @@ export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Pro
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    padding: 12,
-    gap: 10,
-    backgroundColor: colors.card,
-  },
-  flex: { flex: 1 },
-  top: { flexDirection: 'row', gap: 12 },
-  name: { fontSize: text.md, fontWeight: '500', color: colors.text },
-  sub: { fontSize: text.xs, color: colors.muted, marginTop: 2, fontVariant: ['tabular-nums'] },
-  amount: { fontSize: text.md, fontWeight: '700', color: colors.text, fontVariant: ['tabular-nums'] },
-  controls: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  stepper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.primarySoft,
-    borderRadius: radius.pill,
-    padding: 3,
-  },
-  stepBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: colors.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  wrap: { borderBottomWidth: 1, borderBottomColor: colors.divider, paddingVertical: 12, gap: 12 },
+  flex: { flex: 1, minWidth: 0 },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  info: { flex: 1, minWidth: 0 },
+  name: { fontSize: 16, lineHeight: 22, fontWeight: '500', color: colors.text },
+  sub: { fontSize: text.xs, lineHeight: 18, color: colors.muted, ...tabular },
+  amountRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  amount: { fontSize: 16, lineHeight: 24, fontWeight: '700', color: colors.text, marginRight: 8, ...tabular },
+  edit: { fontSize: text.xs, fontWeight: '700', color: colors.primary },
+  stepper: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.primarySoft, borderRadius: radius.md + 2 },
+  stepBtn: { width: 42, height: 48, alignItems: 'center', justifyContent: 'center' },
   qtyInput: {
-    minWidth: 44,
+    width: 50,
     textAlign: 'center',
-    fontWeight: '800',
-    fontSize: text.md,
-    color: colors.primary,
-    paddingVertical: 2,
+    fontWeight: '700',
+    fontSize: 17,
+    color: colors.text,
+    paddingVertical: 6,
+    paddingHorizontal: 0,
   },
-  linkBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4 },
-  link: { color: colors.primary, fontWeight: '500', fontSize: text.sm },
-  editor: { gap: 10, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: 10 },
+  editor: { gap: 10, backgroundColor: colors.background, borderRadius: radius.md, padding: 12 },
   row: { flexDirection: 'row', gap: 10 },
   label: { fontSize: text.xs, fontWeight: '500', color: colors.muted, marginBottom: 4 },
   input: {
     borderWidth: 1,
     borderColor: colors.borderStrong,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     backgroundColor: colors.card,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    fontSize: 14,
+    paddingHorizontal: 12,
+    minHeight: 48,
+    fontSize: 16,
     color: colors.text,
   },
   discRow: { flexDirection: 'row', gap: 6 },
   unitToggle: {
-    width: 40,
-    borderRadius: radius.sm,
-    backgroundColor: colors.primarySoft,
+    width: 48,
+    borderRadius: radius.md,
+    backgroundColor: colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  unitText: { fontWeight: '800', color: colors.primary, fontSize: text.md },
+  unitText: { fontWeight: '700', color: colors.primary, fontSize: text.md },
+  remove: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, alignSelf: 'flex-start' },
+  removeText: { fontSize: text.sm, fontWeight: '700', color: colors.danger },
 });

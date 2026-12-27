@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { DateField } from '../../src/components/DateField';
 import { FormHeader } from '../../src/components/FormHeader';
-import { Button, Card, Chips, ErrorText, Field, IconName, Label, Screen } from '../../src/components/ui';
+import { Button, Card, Chips, Field, IconName, Label, Screen } from '../../src/components/ui';
 import { useApp } from '../../src/context/AppContext';
 import {
   addExpense,
@@ -97,6 +97,8 @@ export default function ExpenseFormScreen() {
       if (editing && id) await updateExpense(db, id, payload);
       else await addExpense(db, { businessId, ...payload });
       router.back();
+    } catch (err) {
+      setError(`${t('somethingWrong')} (${String((err as Error)?.message ?? err)})`);
     } finally {
       setSaving(false);
     }
@@ -108,6 +110,7 @@ export default function ExpenseFormScreen() {
       <FormHeader title={editing ? t('e_editExpense') : t('e_addExpense')} />
       <Screen
         edges={['bottom']}
+        error={error}
         footer={<Button label={t('save')} onPress={onSave} loading={saving} />}
       >
         <Card>
@@ -140,7 +143,6 @@ export default function ExpenseFormScreen() {
           <Chips options={EXPENSE_MODES.map((m) => ({ value: m, label: t(m) }))} value={mode} onChange={setMode} />
           <Field label={t('notes')} optionalLabel={t('optional')} value={note} onChangeText={setNote} />
         </Card>
-        <ErrorText>{error}</ErrorText>
       </Screen>
     </View>
   );

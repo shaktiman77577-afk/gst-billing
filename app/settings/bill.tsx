@@ -147,7 +147,7 @@ export default function BillSettingsScreen() {
 
         {/* Number */}
         <Card>
-          <Overline>{t('invoicePrefix')} subtitle={t('prefixHint')}</Overline>
+          <Overline hint={t('prefixHint')}>{t('invoicePrefix')}</Overline>
           <Field
             label={t('invoicePrefix')}
             value={prefix}
@@ -232,7 +232,7 @@ export default function BillSettingsScreen() {
 
         {/* Terms */}
         <Card>
-          <Overline>{t('sectionTerms')} subtitle={t('termsHint')}</Overline>
+          <Overline hint={t('termsHint')}>{t('sectionTerms')}</Overline>
           <Field
             label={t('sectionTerms')}
             value={terms}

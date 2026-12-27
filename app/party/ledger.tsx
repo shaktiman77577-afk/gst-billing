@@ -10,7 +10,7 @@ import { EmptyState } from '../../src/components/EmptyState';
 import { AppAlert } from '../../src/components/AppDialog';
 import { FormHeader } from '../../src/components/FormHeader';
 import { useApp } from '../../src/context/AppContext';
-import { LedgerEntry, partyLedger, PaymentMode } from '../../src/db/invoices';
+import { advanceAvailable, LedgerEntry, listOpenBills, partyLedger, PaymentMode, settleAdvance } from '../../src/db/invoices';
 import { getParty, getPartyBalance, Party } from '../../src/db/parties';
 import { useBusiness } from '../../src/hooks/useBusiness';
 import { formatDate } from '../../src/lib/dates';
@@ -21,22 +21,49 @@ import { colors, radius, spacing, tabular, text } from '../../src/theme';
 
 export default function PartyLedgerScreen() {
   const db = useSQLiteContext();
-  const { t, language } = useApp();
+  const { t } = useApp();
   const business = useBusiness();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [party, setParty] = useState<Party | null>(null);
   const [balance, setBalance] = useState(0);
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [advance, setAdvance] = useState(0); // advance that could go on an unpaid bill
   const [sharing, setSharing] = useState(false);
+  const [settling, setSettling] = useState(false);
 
+  const load = useCallback(async () => {
+    const [p, bal, ledger, adv, open] = await Promise.all([
+      getParty(db, id),
+      getPartyBalance(db, id),
+      partyLedger(db, id),
+      advanceAvailable(db, id),
+      listOpenBills(db, id),
+    ]);
+    setParty(p);
+    setBalance(bal);
+    setEntries(ledger.reverse()); // newest first
+    setAdvance(Math.min(adv, open.reduce((s, b) => s + b.due, 0)));
+  }, [db, id]);
   useFocusEffect(
     useCallback(() => {
-      getParty(db, id).then(setParty);
-      getPartyBalance(db, id).then(setBalance);
-      partyLedger(db, id).then((e) => setEntries(e.reverse())); // newest first
-    }, [db, id]),
+      void load();
+    }, [load]),
   );
+
+  const onSettle = async () => {
+    if (settling) return;
+    setSettling(true);
+    try {
+      const used = await settleAdvance(db, id);
+      await load();
+      AppAlert.alert(t('ledger'), t('v3_advanceDone').replace('{amount}', formatPaise(used)));
+    } catch (e) {
+      AppAlert.alert(t('appName'), `${t('somethingWrong')} (${String((e as Error)?.message ?? e)})`);
+    } finally {
+      setSettling(false);
+    }
+  };
 
   if (!party) return <View style={styles.flex} />;
 
@@ -60,13 +87,16 @@ export default function PartyLedgerScreen() {
         return `${t('creditNote')} ${e.ref}`;
       case 'sales_return':
         return `${t('salesReturn')} ${e.ref}`;
+      case 'purchase':
+        return `${t('v3_againstPurchase')} ${e.ref}`.trim();
+      case 'purchase_return':
+        return `${t('v3_purchaseReturnEntry')} ${e.ref}`.trim();
       case 'payment_in':
         return `${t('paymentIn')} · ${t(e.ref as PaymentMode)}`;
       default:
         return `${t('paymentOut')} · ${t(e.ref as PaymentMode)}`;
     }
   };
-
 
   const isSupplier = party.party_type === 'supplier';
   const initials =
@@ -177,6 +207,13 @@ export default function PartyLedgerScreen() {
               </View>
             </View>
 
+            {advance > 0 ? (
+              <Pressable onPress={onSettle} disabled={settling} style={({ pressed }) => [styles.advance, (pressed || settling) && styles.pressed]}>
+                <Text style={styles.advanceText}>{t('v3_advanceCard').replace('{amount}', formatPaise(advance))}</Text>
+                <Text style={styles.advanceBtn}>{t('v3_advanceAdjust')}</Text>
+              </Pressable>
+            ) : null}
+
             {entries.length > 0 ? (
               <View style={styles.tableHead}>
                 <Text style={[styles.th, styles.flexOnly]}>{t('v2_entry')}</Text>
@@ -193,17 +230,20 @@ export default function PartyLedgerScreen() {
           const last = index === entries.length - 1;
           return (
             <Pressable
-              disabled={!e.invoice_id}
-              onPress={() => e.invoice_id && router.push(`/bill/${e.invoice_id}`)}
+              disabled={!e.invoice_id && !(e.type === 'purchase' && e.purchase_id)}
+              onPress={() => {
+                if (e.invoice_id) router.push(`/bill/${e.invoice_id}`);
+                else if (e.purchase_id) router.push({ pathname: '/purchases/new', params: { id: e.purchase_id } });
+              }}
               style={({ pressed }) => [styles.row, last ? styles.rowLast : styles.rowDivider, pressed && { backgroundColor: colors.primaryTint }]}
             >
               <View style={styles.flexOnly}>
                 <Text style={[styles.rowTitle, e.cancelled && styles.strike]} numberOfLines={1}>
                   {labelFor(e)}
                 </Text>
-                <Text style={styles.rowSub} numberOfLines={1}>
+                <Text style={styles.rowSub} numberOfLines={2}>
                   {formatDate(e.date)}
-                  {e.cancelled ? ` · ${t('cancelled')}` : ` · ${t('v2_bal')} ${formatPaise(e.balance_paise)}`}
+                  {`\n${e.cancelled ? t('cancelled') : `${t('v2_bal')} ${formatPaise(e.balance_paise)}`}`}
                 </Text>
               </View>
               <Text style={[styles.num, styles.numCol, e.cancelled && styles.strike]}>{up ? amt : ''}</Text>
@@ -227,10 +267,12 @@ export default function PartyLedgerScreen() {
           </Text>
         </Pressable>
         <Pressable
-          onPress={() => router.push({ pathname: '/bill/new', params: { partyId: party.id } })}
+          onPress={() =>
+            router.push({ pathname: isSupplier ? '/purchases/new' : '/bill/new', params: { partyId: party.id } })
+          }
           style={({ pressed }) => [styles.footBtn, styles.footPrimary, pressed && styles.pressed]}
         >
-          <Text style={[styles.footText, { color: colors.white }]}>{t('newBill')}</Text>
+          <Text style={[styles.footText, { color: colors.white }]}>{isSupplier ? t('v3_purchaseBill') : t('newBill')}</Text>
         </Pressable>
       </View>
     </View>
@@ -247,8 +289,6 @@ const styles = StyleSheet.create({
   headWrap: { gap: spacing.md },
   card: {
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.lg,
     gap: 14,
@@ -264,55 +304,52 @@ const styles = StyleSheet.create({
   },
   avatarText: { fontSize: 15, fontWeight: '700', color: colors.primary },
   name: { fontSize: text.lg, lineHeight: 22, fontWeight: '700', color: colors.text },
-  sub: { fontSize: text.xs, lineHeight: 16, color: colors.muted, marginTop: 1 },
+  sub: { fontSize: text.xs, lineHeight: 18, color: colors.muted, marginTop: 1 },
   balBox: { borderRadius: radius.md, padding: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   balLabel: { fontSize: text.sm, fontWeight: '500' },
   bal: { fontSize: 20, fontWeight: '700', flexShrink: 1, ...tabular },
   actions: { flexDirection: 'row', gap: spacing.sm },
   actBtn: {
     flex: 1,
-    height: 40,
+    minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.card,
+    backgroundColor: colors.primarySoft,
     paddingHorizontal: 6,
   },
   actText: { fontSize: text.sm, fontWeight: '500', color: colors.text },
+  advance: { backgroundColor: '#E4F4E9', borderRadius: radius.lg, padding: 14, gap: 4 },
+  advanceText: { fontSize: text.md, lineHeight: 21, fontWeight: '500', color: '#0E5B2B' },
+  advanceBtn: { fontSize: text.md, lineHeight: 24, fontWeight: '700', color: '#0E5B2B' },
   tableHead: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: colors.card,
-    borderWidth: 1,
     borderBottomWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.divider,
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
     paddingHorizontal: spacing.lg,
     paddingVertical: 10,
   },
   th: { fontSize: text.xs, fontWeight: '500', color: colors.muted },
-  numCol: { width: 84, textAlign: 'right' },
+  numCol: { width: 92, textAlign: 'right' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: colors.card,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderColor: colors.border,
     paddingHorizontal: spacing.lg,
     paddingVertical: 11,
   },
   rowDivider: { borderBottomWidth: 1, borderBottomColor: colors.divider },
-  rowLast: { borderBottomWidth: 1, borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
-  rowTitle: { fontSize: text.sm, lineHeight: 18, fontWeight: '500', color: colors.text },
-  rowSub: { fontSize: text.xs, lineHeight: 16, color: colors.muted, marginTop: 1, ...tabular },
+  rowLast: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
+  rowTitle: { fontSize: text.sm, lineHeight: 20, fontWeight: '500', color: colors.text },
+  rowSub: { fontSize: text.xs, lineHeight: 18, color: colors.muted, marginTop: 1, ...tabular },
   num: { fontSize: text.sm, color: colors.text, ...tabular },
   strike: { textDecorationLine: 'line-through', color: colors.faint },
   footer: {
@@ -324,8 +361,8 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
-  footBtn: { flex: 1, height: 48, borderRadius: radius.md + 2, alignItems: 'center', justifyContent: 'center' },
-  footOutline: { borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.card },
+  footBtn: { flex: 1, height: 52, borderRadius: radius.md + 2, alignItems: 'center', justifyContent: 'center' },
+  footOutline: { backgroundColor: colors.primarySoft },
   footPrimary: { backgroundColor: colors.primary },
-  footText: { fontSize: 15, fontWeight: '500' },
+  footText: { fontSize: 16, fontWeight: '700' },
 });

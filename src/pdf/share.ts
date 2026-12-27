@@ -5,6 +5,7 @@ import * as Sharing from 'expo-sharing';
 import { Linking, Platform } from 'react-native';
 import { Business } from '../db/businesses';
 import { Invoice, InvoiceLine } from '../db/invoices';
+import { StringKey } from '../i18n/strings';
 import { CopyKind, buildDoc } from './data';
 import { effectiveTemplate, renderInvoiceHtml } from './templates';
 
@@ -72,13 +73,15 @@ export async function sharePdfOnWhatsApp(
 ): Promise<void> {
   const uri = await makePdf(html, invoiceNo);
   if (Platform.OS === 'android') {
+    const file = new File(uri);
+    const contentUri = (file as { contentUri?: string }).contentUri ?? uri;
+    const digits = (phone ?? '').replace(/\D/g, '').slice(-10);
+    // Normal WhatsApp first, then WhatsApp Business (many shops use only that).
+    for (const packageName of ['com.whatsapp', 'com.whatsapp.w4b']) {
     try {
-      const file = new File(uri);
-      const contentUri = (file as { contentUri?: string }).contentUri ?? uri;
-      const digits = (phone ?? '').replace(/\D/g, '').slice(-10);
       await IntentLauncher.startActivityAsync('android.intent.action.SEND', {
         type: 'application/pdf',
-        packageName: 'com.whatsapp',
+        packageName,
         flags: 1, // FLAG_GRANT_READ_URI_PERMISSION — lets WhatsApp read the PDF
         extra: {
           'android.intent.extra.STREAM': contentUri,
@@ -88,7 +91,8 @@ export async function sharePdfOnWhatsApp(
       });
       return;
     } catch {
-      // WhatsApp not installed or intent failed — fall through to the share sheet.
+      // Not installed or refused — try the next one, then the share sheet.
+    }
     }
   }
   await Sharing.shareAsync(uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: invoiceNo });
@@ -96,7 +100,7 @@ export async function sharePdfOnWhatsApp(
 
 // Builds the "your bill is ready" caption sent along with the PDF.
 export function billWhatsappText(
-  t: (key: string) => string,
+  t: (key: StringKey) => string,
   p: { name: string; no: string; date: string; amount: string; balance?: string; business?: string },
 ): string {
   let text = t('waMessage')

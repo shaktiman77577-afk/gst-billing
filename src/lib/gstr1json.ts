@@ -8,11 +8,14 @@
 //   b2cl      — live inter-state B2C invoices with invoice value > Rs 1,00,000,
 //               invoice-wise, grouped by place of supply (threshold per CBIC
 //               notification for periods on/after Aug 2024; earlier it was 2.5L).
-//   b2cs      — all other live B2C invoices, aggregated by (supply type, POS, rate).
+//   b2cs      — all other live B2C invoices, aggregated by (supply type, POS, rate),
+//               less credit notes given to those customers.
 //   cdnr      — live credit notes to registered parties, grouped by ctin.
-//   cdnur     — live credit notes to unregistered parties, note-wise.
-//   hsn       — HSN-wise summary of outward supplies (Table 12).
-//   doc_issue — documents issued in the month (Table 13).
+//   cdnur     — credit notes against b2cl invoices only (typ "B2CL"), note-wise.
+//   hsn       — HSN-wise summary (Table 12), less credit notes. From May 2025 the
+//               portal wants two lists: hsn_b2b and hsn_b2c.
+//   doc_issue — documents issued in the month (Table 13), one row per unbroken
+//               run of numbers.
 //
 // Explicitly excluded from every section: quotations (doc_type='quotation'),
 // delivery challans (doc_type='delivery_challan'), proformas (doc_type='proforma'),
@@ -43,9 +46,11 @@ export type Gstr1Json = {
   b2cs?: unknown[];
   cdnr?: unknown[];
   cdnur?: unknown[];
-  hsn?: { data: unknown[] };
+  hsn?: HsnSection;
   doc_issue?: { doc_det: unknown[] };
 };
+
+export type HsnSection = { data?: unknown[]; hsn_b2b?: unknown[]; hsn_b2c?: unknown[] };
 
 export type Gstr1Business = {
   id: string;
@@ -217,6 +222,10 @@ type LineRow = {
   unit: string | null;
   qty: number | null;
   line_name: string | null;
+  charges_paise: number | null;
+  charges_gst_rate: number | null;
+  charges_tax_paise: number | null;
+  ref_total_paise: number | null;
 };
 
 type DocRow = {
@@ -227,6 +236,8 @@ type DocRow = {
   pos: string;
   isIgst: boolean;
   totalPaise: number;
+  /** Credit notes: value of the original bill (null when not linked). */
+  refTotalPaise: number | null;
   lines: {
     rate: number;
     taxable: number;
@@ -241,7 +252,8 @@ type DocRow = {
 const LINE_COLS = `i.id AS inv_id, i.invoice_no, i.invoice_date, i.party_gstin,
   i.place_of_supply, i.is_igst, i.total_paise,
   li.gst_rate, li.taxable_paise, li.tax_paise, li.hsn, li.unit, li.qty,
-  li.name AS line_name`;
+  li.name AS line_name, i.charges_paise, i.charges_gst_rate, i.charges_tax_paise,
+  o.total_paise AS ref_total_paise`;
 
 async function fetchDocs(
   db: SQLiteDatabase,
@@ -254,11 +266,12 @@ async function fetchDocs(
   const kindFilter =
     kind === 'invoice'
       ? `i.kind = 'invoice' AND i.doc_type = 'tax_invoice'`
-      : `i.kind IN ('credit_note', 'sales_return')`;
+      : `i.kind IN ('credit_note', 'sales_return') AND i.doc_type = 'tax_invoice'`;
   const rows = await db.getAllAsync<LineRow>(
     `SELECT ${LINE_COLS}
      FROM invoices i
      JOIN invoice_items li ON li.invoice_id = i.id AND li.deleted_at IS NULL
+     LEFT JOIN invoices o ON o.id = i.ref_invoice_id
      WHERE i.business_id = ? AND ${kindFilter} AND ${LIVE_I}
        AND i.invoice_date >= ? AND i.invoice_date < ?
      ORDER BY i.invoice_date ASC, i.invoice_no ASC, li.sort ASC`,
@@ -278,9 +291,23 @@ async function fetchDocs(
         pos: padPos(r.place_of_supply) || businessState,
         isIgst: (r.is_igst ?? 0) === 1,
         totalPaise: r.total_paise ?? 0,
+        refTotalPaise: r.ref_total_paise,
         lines: [],
       };
       byId.set(r.inv_id, d);
+      // Taxed freight / packing is part of the supply: it goes in as value at
+      // its GST rate, under the first item's HSN, without adding quantity.
+      if ((r.charges_gst_rate ?? 0) > 0 && (r.charges_paise ?? 0) > 0) {
+        d.lines.push({
+          rate: r.charges_gst_rate ?? 0,
+          taxable: r.charges_paise ?? 0,
+          tax: r.charges_tax_paise ?? 0,
+          hsn: (r.hsn || '').trim(),
+          unit: r.unit || '',
+          qty: 0,
+          name: r.line_name || '',
+        });
+      }
     }
     d.lines.push({
       rate: r.gst_rate ?? 0,
@@ -345,6 +372,16 @@ function invoiceEntry(d: DocRow, withRchrg: boolean): Record<string, unknown> {
   return e;
 }
 
+/** Inter-state sale above the limit to a customer without GSTIN. */
+function isB2cl(d: DocRow): boolean {
+  return !d.gstin && d.isIgst && d.totalPaise > B2CL_THRESHOLD_PAISE;
+}
+
+/** Credit note against such a bill. Notes for smaller sales are netted in b2cs. */
+function isB2clNote(d: DocRow): boolean {
+  return !d.gstin && d.isIgst && (d.refTotalPaise ?? 0) > B2CL_THRESHOLD_PAISE;
+}
+
 function noteEntry(d: DocRow): Record<string, unknown> {
   return {
     ntty: 'C', // the app only issues credit notes, never debit notes
@@ -375,7 +412,7 @@ export function buildB2b(docs: DocRow[]): unknown[] {
 }
 
 export function buildB2cl(docs: DocRow[]): unknown[] {
-  const big = docs.filter((d) => !d.gstin && d.isIgst && d.totalPaise > B2CL_THRESHOLD_PAISE);
+  const big = docs.filter(isB2cl);
   const byPos = new Map<string, DocRow[]>();
   for (const d of big) {
     const list = byPos.get(d.pos) ?? [];
@@ -390,19 +427,22 @@ export function buildB2cl(docs: DocRow[]): unknown[] {
     }));
 }
 
-export function buildB2cs(docs: DocRow[], b2clDocs: Set<string>): unknown[] {
+export function buildB2cs(docs: DocRow[], notes: DocRow[] = []): unknown[] {
   const agg = new Map<string, { sply_ty: string; pos: string; rt: number; txval: number; iamt: number; camt: number; samt: number }>();
-  for (const d of docs) {
-    if (d.gstin || b2clDocs.has(d.inv_id)) continue;
+  const small = [
+    ...docs.filter((d) => !d.gstin && !isB2cl(d)).map((d) => ({ d, m: 1 })),
+    ...notes.filter((d) => !d.gstin && !isB2clNote(d)).map((d) => ({ d, m: -1 })),
+  ];
+  for (const { d, m } of small) {
     const sply_ty = d.isIgst ? 'INTER' : 'INTRA';
     for (const l of d.lines) {
       const key = `${sply_ty}|${d.pos}|${l.rate}`;
       const g = agg.get(key) ?? { sply_ty, pos: d.pos, rt: l.rate, txval: 0, iamt: 0, camt: 0, samt: 0 };
       const t = splitTax(l.tax, d.isIgst);
-      g.txval += l.taxable;
-      g.iamt += t.iamt;
-      g.camt += t.camt;
-      g.samt += t.samt;
+      g.txval += m * l.taxable;
+      g.iamt += m * t.iamt;
+      g.camt += m * t.camt;
+      g.samt += m * t.samt;
       agg.set(key, g);
     }
   }
@@ -437,24 +477,43 @@ export function buildCdnr(notes: DocRow[]): unknown[] {
 }
 
 export function buildCdnur(notes: DocRow[]): unknown[] {
-  return notes
-    .filter((d) => !d.gstin)
-    .map((d) => ({ nt: [noteEntry(d)] }));
+  return notes.filter(isB2clNote).map((d) => ({
+    typ: 'B2CL',
+    ntty: 'C',
+    nt_num: d.no,
+    nt_dt: portalDate(d.date),
+    val: rs(d.totalPaise),
+    pos: d.pos,
+    itms: buildItms(d.lines, d.isIgst),
+  }));
 }
 
-// HSN summary (Table 12) from live tax-invoice lines only — credit notes are
-// reported under Table 9B, not in the HSN summary. Lines with a blank HSN are
-// skipped: the portal hard-rejects blank/invalid HSN codes, while a Table-12
-// total mismatch is only a soft warning the user can acknowledge on the portal.
-export function buildHsn(docs: DocRow[]): { data: unknown[] } | undefined {
+// HSN summary (Table 12): tax-invoice lines less credit-note lines — the portal
+// checks it against the invoice AND credit-note tables. Lines with a blank HSN
+// are skipped: the portal hard-rejects blank codes, while a Table-12 mismatch
+// is only a warning (see gstr1Issues, which tells the user before the export).
+export function buildHsn(docs: DocRow[], notes: DocRow[], fp: string): HsnSection | undefined {
+  const split = Number(fp.slice(2) + fp.slice(0, 2)) >= 202505;
+  if (!split) {
+    const data = hsnRows(docs, notes);
+    return data.length ? { data } : undefined;
+  }
+  const b2b = hsnRows(docs.filter((d) => d.gstin), notes.filter((d) => d.gstin));
+  const b2c = hsnRows(docs.filter((d) => !d.gstin), notes.filter((d) => !d.gstin));
+  if (!b2b.length && !b2c.length) return undefined;
+  return { ...(b2b.length ? { hsn_b2b: b2b } : {}), ...(b2c.length ? { hsn_b2c: b2c } : {}) };
+}
+
+function hsnRows(docs: DocRow[], notes: DocRow[]): unknown[] {
   const agg = new Map<
     string,
     { hsn_sc: string; uqc: string; rt: number; qty: number; txval: number; iamt: number; camt: number; samt: number; desc: string }
   >();
-  for (const d of docs) {
+  for (const { d, m } of [...docs.map((d) => ({ d, m: 1 })), ...notes.map((d) => ({ d, m: -1 }))]) {
     for (const l of d.lines) {
       if (!l.hsn) continue;
-      const uqc = unitToUqc(l.unit);
+      const service = l.hsn.startsWith('99'); // SAC: no unit, no quantity
+      const uqc = service ? 'NA' : unitToUqc(l.unit);
       const key = `${l.hsn}|${uqc}|${l.rate}`;
       const g = agg.get(key) ?? {
         hsn_sc: l.hsn,
@@ -468,20 +527,19 @@ export function buildHsn(docs: DocRow[]): { data: unknown[] } | undefined {
         desc: l.name,
       };
       const t = splitTax(l.tax, d.isIgst);
-      g.qty += l.qty;
-      g.txval += l.taxable;
-      g.iamt += t.iamt;
-      g.camt += t.camt;
-      g.samt += t.samt;
+      g.qty += service ? 0 : m * l.qty;
+      g.txval += m * l.taxable;
+      g.iamt += m * t.iamt;
+      g.camt += m * t.camt;
+      g.samt += m * t.samt;
       agg.set(key, g);
     }
   }
-  if (agg.size === 0) return undefined;
-  const data = [...agg.values()]
+  return [...agg.values()]
     .sort((a, b) => a.hsn_sc.localeCompare(b.hsn_sc) || a.uqc.localeCompare(b.uqc) || a.rt - b.rt)
     .map((g, idx) => ({
-      num: idx + 1,
       hsn_sc: g.hsn_sc,
+      num: idx + 1,
       desc: g.desc,
       uqc: g.uqc,
       qty: Math.round(g.qty * 1000) / 1000,
@@ -492,12 +550,10 @@ export function buildHsn(docs: DocRow[]): { data: unknown[] } | undefined {
       samt: rs(g.samt),
       csamt: 0,
     }));
-  return { data };
 }
 
 type IssuedRow = {
   kind: string;
-  prefix: string | null;
   invoice_no: string | null;
   cancelled: number | null;
 };
@@ -506,38 +562,64 @@ type IssuedRow = {
 // doc_num 5 = credit notes and sales returns. Cancelled documents count in
 // `cancel`; the other ten document types are unused by the app and go out as
 // empty arrays.
+//
+// Numbers are ordered by their value (9 before 10), and a gap starts a new row,
+// so from–to always covers exactly `totnum` documents.
 export function buildDocIssue(rows: IssuedRow[]): { doc_det: unknown[] } {
-  const groups = new Map<string, { doc_num: number; prefix: string; rows: IssuedRow[] }>();
+  type Doc = { no: string; series: string; n: number; cancelled: boolean };
+  const byDocNum = new Map<number, Doc[]>();
   for (const r of rows) {
     const doc_num = r.kind === 'credit_note' || r.kind === 'sales_return' ? 5 : 1;
-    const prefix = r.prefix || '';
-    const key = `${doc_num}|${prefix}`;
-    const g = groups.get(key) ?? { doc_num, prefix, rows: [] };
-    g.rows.push(r);
-    groups.set(key, g);
-  }
-  const byDocNum = new Map<number, unknown[]>();
-  for (const g of groups.values()) {
-    const sorted = [...g.rows].sort((a, b) => (a.invoice_no || '').localeCompare(b.invoice_no || ''));
-    const totnum = sorted.length;
-    const cancel = sorted.filter((r) => (r.cancelled ?? 0) === 1).length;
-    const entry = {
-      num: (byDocNum.get(g.doc_num)?.length ?? 0) + 1,
-      from: sorted[0]?.invoice_no || '',
-      to: sorted[sorted.length - 1]?.invoice_no || '',
-      totnum,
-      cancel,
-      net_issue: totnum - cancel,
-    };
-    const list = byDocNum.get(g.doc_num) ?? [];
-    list.push(entry);
-    byDocNum.set(g.doc_num, list);
+    const no = r.invoice_no || '';
+    const m = no.match(/^(.*?)(\d+)$/);
+    const doc: Doc = { no, series: m ? m[1] : no, n: m ? parseInt(m[2], 10) : 0, cancelled: (r.cancelled ?? 0) === 1 };
+    byDocNum.set(doc_num, [...(byDocNum.get(doc_num) ?? []), doc]);
   }
   const doc_det: unknown[] = [];
   for (let doc_num = 1; doc_num <= 12; doc_num++) {
-    doc_det.push({ doc_num, docs: byDocNum.get(doc_num) ?? [] });
+    const docs = (byDocNum.get(doc_num) ?? []).sort((a, b) => a.series.localeCompare(b.series) || a.n - b.n);
+    const runs: Doc[][] = [];
+    for (const d of docs) {
+      const run = runs[runs.length - 1];
+      const prev = run?.[run.length - 1];
+      if (prev && prev.series === d.series && d.n === prev.n + 1) run.push(d);
+      else runs.push([d]);
+    }
+    doc_det.push({
+      doc_num,
+      docs: runs.map((run, i) => {
+        const cancel = run.filter((d) => d.cancelled).length;
+        return {
+          num: i + 1,
+          from: run[0].no,
+          to: run[run.length - 1].no,
+          totnum: run.length,
+          cancel,
+          net_issue: run.length - cancel,
+        };
+      }),
+    });
   }
   return { doc_det };
+}
+
+/** Things that would make the return incomplete — shown before exporting. */
+export async function gstr1Issues(
+  db: SQLiteDatabase,
+  businessId: string,
+  fp: string,
+): Promise<{ itemsWithoutHsn: string[] }> {
+  const [start, end] = fpMonthRange(fp);
+  const rows = await db.getAllAsync<{ name: string }>(
+    `SELECT DISTINCT li.name AS name FROM invoice_items li JOIN invoices i ON i.id = li.invoice_id
+     WHERE i.business_id = ? AND i.doc_type = 'tax_invoice' AND ${LIVE_I} AND li.deleted_at IS NULL
+       AND (li.hsn IS NULL OR TRIM(li.hsn) = '') AND i.invoice_date >= ? AND i.invoice_date < ?
+     ORDER BY li.name`,
+    businessId,
+    start,
+    end,
+  );
+  return { itemsWithoutHsn: rows.map((r) => r.name) };
 }
 
 // ---------------------------------------------------------------------------
@@ -571,11 +653,8 @@ export async function fetchGstr1Json(
 
   const b2cl = buildB2cl(invoices);
   if (b2cl.length > 0) payload.b2cl = b2cl;
-  const b2clIds = new Set(
-    invoices.filter((d) => !d.gstin && d.isIgst && d.totalPaise > B2CL_THRESHOLD_PAISE).map((d) => d.inv_id),
-  );
 
-  const b2cs = buildB2cs(invoices, b2clIds);
+  const b2cs = buildB2cs(invoices, notes);
   if (b2cs.length > 0) payload.b2cs = b2cs;
 
   const cdnr = buildCdnr(notes);
@@ -583,16 +662,16 @@ export async function fetchGstr1Json(
   const cdnur = buildCdnur(notes);
   if (cdnur.length > 0) payload.cdnur = cdnur;
 
-  const hsn = buildHsn(invoices);
+  const hsn = buildHsn(invoices, notes, fp);
   if (hsn) payload.hsn = hsn;
 
   const issued = await db.getAllAsync<IssuedRow>(
-    `SELECT kind, prefix, invoice_no, (cancelled_at IS NOT NULL) AS cancelled
+    `SELECT kind, invoice_no, (cancelled_at IS NOT NULL) AS cancelled
      FROM invoices
      WHERE business_id = ? AND deleted_at IS NULL
        AND ((kind = 'invoice' AND doc_type = 'tax_invoice') OR kind IN ('credit_note', 'sales_return'))
        AND invoice_date >= ? AND invoice_date < ?
-     ORDER BY kind, prefix, invoice_no`,
+     ORDER BY kind, invoice_no`,
     businessId,
     start,
     end,

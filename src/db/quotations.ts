@@ -7,7 +7,9 @@ import {
   InvoiceDraft,
   LineDraft,
   getInvoice,
+  isLiveInvoice,
   refreshInvoiceStatus,
+  saveChargesTax,
   saveInvoice,
 } from './invoices';
 
@@ -136,6 +138,8 @@ export async function saveQuotation(
       );
     }
 
+    await saveChargesTax(db, id, totals);
+
     // Lines — no stock movement for quotations.
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
@@ -198,8 +202,9 @@ export async function convertQuotationToBill(
   const q = data.invoice;
   if (q.doc_type !== 'quotation') throw new Error('Not a quotation');
   if (q.cancelled_at) throw new Error('Quotation is cancelled');
-  // Idempotent: already converted → return the existing bill instead of duplicating.
-  if (q.ref_invoice_id) return q.ref_invoice_id;
+  // Already converted → return that bill instead of duplicating. If that bill was
+  // cancelled, a new one can be made.
+  if (q.ref_invoice_id && (await isLiveInvoice(db, q.ref_invoice_id))) return q.ref_invoice_id;
 
   const lines: LineDraft[] = data.lines.map((l) => ({
     itemId: l.item_id,
@@ -220,6 +225,7 @@ export async function convertQuotationToBill(
     applyGst,
     isIgst,
     chargesPaise: q.charges_paise,
+    chargesGstRate: q.charges_gst_rate,
     roundOff: q.round_off === 1,
   });
 

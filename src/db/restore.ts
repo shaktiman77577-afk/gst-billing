@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { nowIso } from '../lib/id';
 import { markDirty } from '../lib/backup';
-import { refreshInvoiceStatus } from './invoices';
+import { moveDocStock, refreshInvoiceStatus, refreshPurchasePaid } from './invoices';
 
 export type RecycleDocKind = 'invoice' | 'credit_note' | 'quotation' | 'purchase';
 
@@ -36,18 +36,6 @@ function classifyInvoice(kind: string, docType: string): RecycleDocKind {
   if (kind === 'credit_note' || kind === 'sales_return') return 'credit_note';
   if (docType === 'quotation' || docType === 'proforma') return 'quotation';
   return 'invoice';
-}
-
-/**
- * Stock effect of a LIVE document — the exact reverse of what cancelInvoice
- * undid (mirrors saveInvoice's stockSign): bills move stock OUT, credit-note
- * / sales-return kinds move it back IN. Quotations never move stock here,
- * matching cancelInvoice (which skips them too).
- */
-function liveStockSign(kind: string, docType: string): number {
-  if (docType === 'quotation' || docType === 'proforma') return 0;
-  if (kind === 'credit_note' || kind === 'sales_return') return 1;
-  return -1;
 }
 
 /**
@@ -133,15 +121,8 @@ export async function uncancelInvoice(db: SQLiteDatabase, invoiceId: string): Pr
   if (!inv || !inv.cancelled_at) return; // already live → safe no-op
 
   const now = nowIso();
-  const sign = liveStockSign(inv.kind, inv.doc_type);
   await db.withTransactionAsync(async () => {
-    if (sign !== 0) {
-      const lines = await db.getAllAsync<{ item_id: string | null; qty: number }>(
-        'SELECT item_id, qty FROM invoice_items WHERE invoice_id = ? AND deleted_at IS NULL',
-        invoiceId,
-      );
-      for (const l of lines) if (l.item_id) await changeStock(db, l.item_id, sign * l.qty, now);
-    }
+    await moveDocStock(db, { ...inv, id: invoiceId }, -1, now);
     await db.runAsync('UPDATE invoices SET cancelled_at = NULL, updated_at = ? WHERE id = ?', now, invoiceId);
     await refreshInvoiceStatus(db, invoiceId);
     if (inv.ref_invoice_id) await refreshInvoiceStatus(db, inv.ref_invoice_id);
@@ -156,25 +137,38 @@ export async function uncancelInvoice(db: SQLiteDatabase, invoiceId: string): Pr
  * its lines. No-op when the purchase is already live.
  */
 export async function restorePurchase(db: SQLiteDatabase, purchaseId: string): Promise<void> {
-  const p = await db.getFirstAsync<{ deleted_at: string | null }>(
-    'SELECT deleted_at FROM purchases WHERE id = ?',
+  const p = await db.getFirstAsync<{ deleted_at: string | null; kind: string | null }>(
+    'SELECT deleted_at, kind FROM purchases WHERE id = ?',
     purchaseId,
   );
   if (!p || !p.deleted_at) return; // already live → safe no-op
+  const deletedAt = p.deleted_at;
+  // A purchase brings stock in; a purchase return takes it out.
+  const sign = p.kind === 'purchase_return' ? -1 : 1;
 
   const now = nowIso();
   await db.withTransactionAsync(async () => {
     await db.runAsync('UPDATE purchases SET deleted_at = NULL, updated_at = ? WHERE id = ?', now, purchaseId);
+    // Only what was removed together with the purchase comes back. Lines
+    // replaced by an earlier edit have an older deleted_at and stay hidden.
     await db.runAsync(
-      'UPDATE purchase_items SET deleted_at = NULL, updated_at = ? WHERE purchase_id = ? AND deleted_at IS NOT NULL',
+      'UPDATE purchase_items SET deleted_at = NULL, updated_at = ? WHERE purchase_id = ? AND deleted_at = ?',
       now,
       purchaseId,
+      deletedAt,
+    );
+    await db.runAsync(
+      'UPDATE payments SET deleted_at = NULL, updated_at = ? WHERE purchase_id = ? AND deleted_at = ?',
+      now,
+      purchaseId,
+      deletedAt,
     );
     const lines = await db.getAllAsync<{ item_id: string | null; qty: number }>(
-      'SELECT item_id, qty FROM purchase_items WHERE purchase_id = ?',
+      'SELECT item_id, qty FROM purchase_items WHERE purchase_id = ? AND deleted_at IS NULL',
       purchaseId,
     );
-    for (const l of lines) if (l.item_id) await changeStock(db, l.item_id, l.qty, now);
+    for (const l of lines) if (l.item_id) await changeStock(db, l.item_id, sign * l.qty, now);
+    await refreshPurchasePaid(db, purchaseId);
   });
   // Cloud backup: mark data as changed (debounced upload, never blocks the UI).
   markDirty(db);

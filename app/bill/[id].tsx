@@ -22,21 +22,21 @@ import {
   Invoice,
   InvoiceLine,
   InvoiceListRow,
+  isLiveInvoice,
   isReturnKind,
   Payment,
   paymentsForInvoice,
 } from '../../src/db/invoices';
 import { convertQuotationToBill } from '../../src/db/quotations';
 import { useBusiness } from '../../src/hooks/useBusiness';
-import { useMembership } from '../../src/hooks/useMembership';
+import { useBillActions } from '../../src/hooks/useBillActions';
 import { formatDate } from '../../src/lib/dates';
 import { formatPaise } from '../../src/lib/money';
 import { CopyKind } from '../../src/pdf/data';
-import { billWhatsappText, invoiceHtml, printBill, sharePdf, sharePdfOnWhatsApp } from '../../src/pdf/share';
 import { qrDataUrl, upiLink } from '../../src/pdf/qr';
 import { colors, radius, text } from '../../src/theme';
 
-type Data = { invoice: Invoice; lines: InvoiceLine[]; payments: Payment[]; creditNotes: InvoiceListRow[] };
+type Data = { invoice: Invoice; lines: InvoiceLine[]; payments: Payment[]; creditNotes: InvoiceListRow[]; converted: boolean };
 
 const COPIES: { kind: CopyKind; key: 'copyOriginal' | 'copyDuplicate' | 'copyTriplicate' }[] = [
   { kind: 'original', key: 'copyOriginal' },
@@ -46,20 +46,29 @@ const COPIES: { kind: CopyKind; key: 'copyOriginal' | 'copyDuplicate' | 'copyTri
 
 export default function BillDetailScreen() {
   const db = useSQLiteContext();
-  const { t, businessId, language } = useApp();
+  const { t, businessId } = useApp();
   const business = useBusiness();
-  const mem = useMembership();
-  const isPro = mem.status === 'pro';
   const { id } = useLocalSearchParams<{ id: string }>();
   const [data, setData] = useState<Data | null>(null);
-  const [busy, setBusy] = useState<'share' | 'print' | 'whatsapp' | 'convert' | null>(null);
+  const [converting, setConverting] = useState(false);
   const [copy, setCopy] = useState<CopyKind>('original');
+  const { busy, run } = useBillActions(business, data, copy);
 
   const load = useCallback(async () => {
     const d = await getInvoice(db, id);
-    if (!d) return;
-    const [payments, creditNotes] = await Promise.all([paymentsForInvoice(db, id), creditNotesFor(db, id)]);
-    setData({ ...d, payments, creditNotes });
+    if (!d) {
+      router.back();
+      return;
+    }
+    // Challans and proformas have their own screens.
+    if (d.invoice.doc_type === 'delivery_challan') return router.replace(`/challans/${id}`);
+    if (d.invoice.doc_type === 'proforma') return router.replace(`/proforma/${id}`);
+    const [payments, creditNotes, converted] = await Promise.all([
+      paymentsForInvoice(db, id),
+      creditNotesFor(db, id),
+      isLiveInvoice(db, d.invoice.ref_invoice_id),
+    ]);
+    setData({ ...d, payments, creditNotes, converted });
   }, [db, id]);
 
   useFocusEffect(
@@ -80,7 +89,7 @@ export default function BillDetailScreen() {
   }, [data, business, upiId]);
 
   if (!data) return <View style={styles.flex} />;
-  const { invoice: inv, lines, payments, creditNotes } = data;
+  const { invoice: inv, lines, payments, creditNotes, converted } = data;
   const isCn = isReturnKind(inv.kind);
   const isQuotation = inv.doc_type === 'quotation';
   const cancelled = !!inv.cancelled_at;
@@ -90,44 +99,9 @@ export default function BillDetailScreen() {
   // In-app "Scan to Pay" QR — same conditions as the QR printed on the PDF.
   const showQr = !!upiId && !cancelled && !isCn && !isQuotation && balance > 0;
 
-  const run = async (kind: 'share' | 'print') => {
-    if (!business) return;
-    setBusy(kind);
-    try {
-      const html = invoiceHtml(business, inv, lines, { isPro, copy });
-      if (kind === 'share') await sharePdf(html, inv.invoice_no);
-      else await printBill(html);
-    } catch (e) {
-      if (!/cancel/i.test(String((e as Error)?.message ?? e))) AppAlert.alert(t('appName'), t('pdfError'));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const onWhatsapp = async () => {
-    if (!business) return;
-    setBusy('whatsapp');
-    try {
-      const html = invoiceHtml(business, inv, lines, { isPro, copy });
-      const caption = billWhatsappText(t, {
-        name: inv.party_name,
-        no: inv.invoice_no,
-        date: formatDate(inv.invoice_date),
-        amount: formatPaise(inv.total_paise),
-        balance: !isCn && balance > 0 ? formatPaise(balance) : undefined,
-        business: business.name,
-      });
-      await sharePdfOnWhatsApp(html, inv.invoice_no, inv.party_phone, caption);
-    } catch (e) {
-      if (!/cancel/i.test(String((e as Error)?.message ?? e))) AppAlert.alert(t('appName'), t('pdfError'));
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const onConvert = async () => {
     if (!business || !businessId) return;
-    setBusy('convert');
+    setConverting(true);
     try {
       const billId = await convertQuotationToBill(db, {
         businessId,
@@ -136,11 +110,11 @@ export default function BillDetailScreen() {
         gstRegistered: business.gst_registered === 1,
         stateCode: business.state_code,
       });
-      router.replace(`/bill/${billId}`);
+      router.replace({ pathname: '/bill/saved', params: { id: billId } });
     } catch (e) {
       AppAlert.alert(t('appName'), `${t('somethingWrong')} (${String((e as Error)?.message ?? e)})`);
     } finally {
-      setBusy(null);
+      setConverting(false);
     }
   };
 
@@ -178,8 +152,7 @@ export default function BillDetailScreen() {
       <StatusBar style="dark" />
       <FormHeader title={inv.invoice_no} />
       <SafeAreaView style={styles.flex} edges={['bottom']}>
-        {/* Fixed action zone — summary + actions visible without scrolling */}
-        <View style={styles.topZone}>
+        <ScrollView contentContainerStyle={styles.content}>
           {cancelled ? (
             <View style={styles.cancelBanner}>
               <Ionicons name="close-circle" size={18} color={colors.muted} />
@@ -191,9 +164,10 @@ export default function BillDetailScreen() {
           <Card style={styles.summaryCard}>
             <View style={styles.rowBetween}>
               <Text style={styles.docType}>
-                {isQuotation ? t('q_quotation') : isCn ? t('creditNote') : gst ? t('taxInvoice') : t('billOfSupply')}
+                {isQuotation ? t('q_quotation') : isCn ? t(inv.kind === 'sales_return' ? 'salesReturn' : 'creditNote') : gst ? t('taxInvoice') : t('billOfSupply')}
               </Text>
-              <StatusBadge status={inv.status} kind={inv.kind} />
+              {/* An estimate is never paid or unpaid. */}
+              {isQuotation && !cancelled ? null : <StatusBadge status={inv.status} kind={inv.kind} />}
             </View>
             <Text style={styles.summaryParty} numberOfLines={1}>
               {inv.party_name}
@@ -210,7 +184,7 @@ export default function BillDetailScreen() {
                 </Text>
               </Pressable>
             ) : null}
-            {isQuotation && inv.ref_invoice_id ? (
+            {isQuotation && converted ? (
               <Pressable onPress={() => router.push(`/bill/${inv.ref_invoice_id}`)} hitSlop={10} style={styles.refLink}>
                 <Ionicons name="checkmark-circle" size={16} color={colors.success} />
                 <Text style={styles.refText}>
@@ -241,6 +215,7 @@ export default function BillDetailScreen() {
             </View>
 
             {/* Original / Duplicate / Triplicate — applies to Share and Print */}
+            {isQuotation ? null : (
             <View style={styles.copyRow}>
               <Text style={styles.copyLabel}>{t('invoiceCopy')}</Text>
               <View style={styles.chips}>
@@ -257,12 +232,13 @@ export default function BillDetailScreen() {
                 ))}
               </View>
             </View>
+            )}
 
             <View style={styles.actions}>
               <ActionBtn
                 primary
                 icon="share-social-outline"
-                label={t('v2_share')}
+                label={t('v3_share')}
                 busy={busy === 'share'}
                 onPress={() => run('share')}
               />
@@ -272,15 +248,13 @@ export default function BillDetailScreen() {
                   iconColor="#1DA851"
                   label={t('whatsapp')}
                   busy={busy === 'whatsapp'}
-                  onPress={onWhatsapp}
+                  onPress={() => run('whatsapp')}
                 />
               ) : null}
               <ActionBtn icon="print-outline" label={t('print')} busy={busy === 'print'} onPress={() => run('print')} />
             </View>
           </Card>
-        </View>
 
-        <ScrollView contentContainerStyle={styles.content}>
           {/* Scan to Pay */}
           {showQr && qrUri ? (
             <Card>
@@ -355,7 +329,7 @@ export default function BillDetailScreen() {
             ) : null}
             <View style={styles.divider} />
             <Row label={t('totalAmount')} value={formatPaise(inv.total_paise)} bold />
-            {isCn ? (
+            {isQuotation ? null : isCn ? (
               inv.received_paise > 0 ? <Row label={t('refund')} value={formatPaise(inv.received_paise)} /> : null
             ) : (
               <>
@@ -431,8 +405,16 @@ export default function BillDetailScreen() {
             </Card>
           ) : null}
 
-          {/* Actions (edit/preview stay in scroll; WhatsApp/Print/Share are fixed on top) */}
-          <View style={styles.actions}>
+          <Card>
+          {!isCn ? (
+            <Button
+              variant="outline"
+              icon="copy-outline"
+              label={t('v3_makeCopy')}
+              onPress={() => router.push({ pathname: '/bill/new', params: { copy: inv.id } })}
+            />
+          ) : null}
+          <View style={styles.actionRow}>
             {!isCn && !cancelled ? (
               <View style={styles.flexOnly}>
                 <Button
@@ -452,12 +434,12 @@ export default function BillDetailScreen() {
               />
             </View>
           </View>
-          {isQuotation && !cancelled ? (
+          {isQuotation && !cancelled && !converted ? (
             <Button
               icon="document-text"
               label={t('q_convertToBill')}
               onPress={onConvert}
-              loading={busy === 'convert'}
+              loading={converting}
             />
           ) : null}
           {!isCn && !isQuotation && !cancelled ? (
@@ -477,6 +459,7 @@ export default function BillDetailScreen() {
             />
           ) : null}
           {!cancelled ? <Button variant="danger" icon="close-circle-outline" label={t('cancelBill')} onPress={onCancel} /> : null}
+          </Card>
         </ScrollView>
       </SafeAreaView>
     </View>
@@ -532,10 +515,9 @@ const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
   flexOnly: { flex: 1 },
   content: { padding: 16, gap: 14, paddingBottom: 32 },
-  topZone: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4, gap: 10 },
   summaryCard: { gap: 2 },
-  summaryParty: { fontSize: text.lg, lineHeight: 22, fontWeight: '700', color: colors.text, marginTop: 4 },
-  partyLine: { fontSize: text.xs, lineHeight: 16, color: colors.muted },
+  summaryParty: { fontSize: text.lg, lineHeight: 24, fontWeight: '700', color: colors.text, marginTop: 4 },
+  partyLine: { fontSize: text.xs, lineHeight: 19, color: colors.muted },
   moneyBox: {
     flexDirection: 'row',
     gap: 12,
@@ -544,35 +526,31 @@ const styles = StyleSheet.create({
     padding: 12,
     marginTop: 10,
   },
-  moneyLabel: { fontSize: text.xs, lineHeight: 16, color: colors.muted },
-  moneyValue: { fontSize: 20, lineHeight: 26, fontWeight: '700', color: colors.text, fontVariant: ['tabular-nums'] },
+  moneyLabel: { fontSize: text.xs, lineHeight: 19, color: colors.muted },
+  moneyValue: { fontSize: 22, lineHeight: 28, fontWeight: '700', color: colors.text, fontVariant: ['tabular-nums'] },
   actBtn: {
     flex: 1,
-    height: 44,
+    height: 50,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     paddingHorizontal: 6,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.card,
+    backgroundColor: colors.primarySoft,
   },
-  actBtnPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
-  actText: { fontSize: text.sm, fontWeight: '500', flexShrink: 1 },
+  actBtnPrimary: { backgroundColor: colors.primary },
+  actText: { fontSize: text.sm, fontWeight: '700', flexShrink: 1 },
   copyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 },
   copyLabel: {
     fontSize: text.xs,
     fontWeight: '500',
     color: colors.muted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
   },
   chips: { flex: 1, flexDirection: 'row', gap: 3, backgroundColor: colors.divider, borderRadius: radius.md + 2, padding: 3 },
   chip: {
     flex: 1,
-    height: 30,
+    height: 40,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -598,13 +576,13 @@ const styles = StyleSheet.create({
   },
   cancelText: { fontSize: text.sm, fontWeight: '500', color: colors.muted },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
-  docType: { fontSize: text.xs, fontWeight: '500', color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.4 },
+  docType: { fontSize: text.xs, fontWeight: '500', color: colors.muted },
   strike: { textDecorationLine: 'line-through', color: colors.faint },
   refLink: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
   refText: { fontSize: text.sm, fontWeight: '500', color: colors.primary },
-  cardLabel: { fontSize: text.xs, fontWeight: '500', color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.4 },
-  partyName: { fontSize: text.md, fontWeight: '500', color: colors.text, marginTop: -6 },
-  meta: { fontSize: text.xs, lineHeight: 16, color: colors.muted },
+  cardLabel: { fontSize: text.xs, fontWeight: '500', color: colors.muted },
+  partyName: { fontSize: 16, fontWeight: '500', color: colors.text, marginTop: -4 },
+  meta: { fontSize: text.xs, lineHeight: 19, color: colors.muted },
   line: {
     flexDirection: 'row',
     gap: 10,
@@ -619,17 +597,8 @@ const styles = StyleSheet.create({
   bold: { fontWeight: '700', color: colors.text, fontSize: text.md },
   divider: { height: 1, backgroundColor: colors.border },
   payDel: { padding: 8 },
+  actionRow: { flexDirection: 'row', gap: 10 },
   actions: { flexDirection: 'row', gap: 8, marginTop: 12 },
-  wa: {
-    minHeight: 48,
-    borderRadius: 14,
-    backgroundColor: '#25D366',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  waText: { color: colors.white, fontSize: text.md, fontWeight: '700' },
   qrWrap: { alignItems: 'center', paddingVertical: 8 },
   qrTitle: { fontSize: text.md, fontWeight: '500', color: colors.text, marginBottom: 12 },
   qr: { width: 200, height: 200, borderRadius: radius.sm },

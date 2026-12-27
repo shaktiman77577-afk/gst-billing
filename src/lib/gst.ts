@@ -59,6 +59,8 @@ export type BillTotals = {
   igstPaise: number;
   taxPaise: number;
   chargesPaise: number;
+  chargesGstRate: number; // 0 = no GST on extra charges
+  chargesTaxPaise: number; // already included in cgst/sgst/igst
   roundOffPaise: number;
   totalPaise: number;
   taxRows: TaxRow[]; // one row per GST rate (for the tax summary table)
@@ -66,7 +68,7 @@ export type BillTotals = {
 
 export function calcBill(
   lines: LineInput[],
-  opts: { applyGst: boolean; isIgst: boolean; chargesPaise: number; roundOff: boolean },
+  opts: { applyGst: boolean; isIgst: boolean; chargesPaise: number; chargesGstRate?: number; roundOff: boolean },
 ): BillTotals {
   const results = lines.map((l) => calcLine(l, opts.applyGst));
   const byRate = new Map<number, { taxable: number; tax: number }>();
@@ -78,6 +80,16 @@ export function calcBill(
     byRate.set(rate, g);
   });
 
+  const charges = Math.max(0, Math.round(opts.chargesPaise));
+  const chargesRate = opts.applyGst && charges > 0 ? Math.max(0, opts.chargesGstRate ?? 0) : 0;
+  const chargesTax = Math.round((charges * chargesRate) / 100);
+  if (chargesRate > 0) {
+    const g = byRate.get(chargesRate) ?? { taxable: 0, tax: 0 };
+    g.taxable += charges;
+    g.tax += chargesTax;
+    byRate.set(chargesRate, g);
+  }
+
   const taxRows: TaxRow[] = [...byRate.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([rate, g]) => {
@@ -87,12 +99,12 @@ export function calcBill(
     });
 
   const sum = (f: (r: TaxRow) => number) => taxRows.reduce((s, r) => s + f(r), 0);
-  const taxable = sum((r) => r.taxablePaise);
+  // Value of the items only; taxed charges are shown on their own line.
+  const taxable = results.reduce((s, r) => s + r.taxablePaise, 0);
   const cgst = sum((r) => r.cgstPaise);
   const sgst = sum((r) => r.sgstPaise);
   const igst = sum((r) => r.igstPaise);
   const tax = cgst + sgst + igst;
-  const charges = Math.max(0, Math.round(opts.chargesPaise));
   const beforeRound = taxable + tax + charges;
   const rounded = opts.roundOff ? Math.round(beforeRound / 100) * 100 : beforeRound;
 
@@ -105,6 +117,8 @@ export function calcBill(
     igstPaise: igst,
     taxPaise: tax,
     chargesPaise: charges,
+    chargesGstRate: chargesRate,
+    chargesTaxPaise: chargesTax,
     roundOffPaise: rounded - beforeRound,
     totalPaise: rounded,
     taxRows,

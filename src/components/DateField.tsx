@@ -72,7 +72,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.card,
     paddingHorizontal: 12,
-    minHeight: 44,
+    minHeight: 50,
   },
   value: { flex: 1, fontSize: text.md, color: colors.text },
 });

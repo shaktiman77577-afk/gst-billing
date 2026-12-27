@@ -60,6 +60,8 @@ export type Invoice = {
   ref_invoice_id: string | null;
   ref_invoice_no: string | null;
   credited_paise: number;
+  charges_gst_rate: number;
+  charges_tax_paise: number;
   cancelled_at: string | null;
   created_at: string;
   updated_at: string;
@@ -226,13 +228,111 @@ export type InvoiceListRow = Pick<
   | 'ref_invoice_no'
 >;
 
-const LIST_COLS =
-  'id, invoice_no, invoice_date, party_name, total_paise, received_paise, credited_paise, status, kind, doc_type, ref_invoice_no';
+// A quotation counts as converted only while the bill it became stands.
+export const LIST_COLS = `id, invoice_no, invoice_date, party_name, total_paise, received_paise, credited_paise, status, kind, doc_type,
+  CASE WHEN doc_type != 'quotation' OR EXISTS (SELECT 1 FROM invoices b WHERE b.id = invoices.ref_invoice_id
+    AND b.deleted_at IS NULL AND b.cancelled_at IS NULL) THEN ref_invoice_no END AS ref_invoice_no`;
 
-export async function listInvoices(db: SQLiteDatabase, businessId: string, limit = 500): Promise<InvoiceListRow[]> {
+// ---------- Bills tab: filter + search + paging in SQL ----------
+
+export type BillFilter = 'all' | 'due' | 'overdue' | 'paid' | 'quotation' | 'return' | 'cancelled';
+
+const SALE_DOC = `kind = 'invoice' AND doc_type IN ('tax_invoice', 'bill_of_supply')`;
+const DUE = `(total_paise - received_paise - credited_paise)`;
+
+export type BillQuery = {
+  filter: BillFilter;
+  search?: string;
+  from?: string | null;
+  to?: string | null;
+  today: string; // YYYY-MM-DD, for "overdue"
+};
+
+function billWhere(businessId: string, q: BillQuery): { sql: string; args: string[] } {
+  const args: string[] = [businessId];
+  const parts = ['business_id = ?', 'deleted_at IS NULL'];
+  switch (q.filter) {
+    case 'due':
+      parts.push(SALE_DOC, 'cancelled_at IS NULL', `${DUE} > 0`);
+      break;
+    case 'overdue':
+      parts.push(SALE_DOC, 'cancelled_at IS NULL', `${DUE} > 0`, 'due_date IS NOT NULL', 'due_date < ?');
+      args.push(q.today);
+      break;
+    case 'paid':
+      parts.push(SALE_DOC, 'cancelled_at IS NULL', `${DUE} <= 0`);
+      break;
+    case 'quotation':
+      parts.push(`doc_type = 'quotation'`);
+      break;
+    case 'return':
+      parts.push(`kind IN ${RETURN_KINDS_SQL}`, 'cancelled_at IS NULL');
+      break;
+    case 'cancelled':
+      parts.push('cancelled_at IS NOT NULL', `(kind != 'invoice' OR doc_type IN ('tax_invoice', 'bill_of_supply'))`);
+      break;
+    default:
+      parts.push(SALE_DOC);
+  }
+  if (q.from) {
+    parts.push('invoice_date >= ?');
+    args.push(q.from);
+  }
+  if (q.to) {
+    parts.push('invoice_date <= ?');
+    args.push(q.to);
+  }
+  const s = q.search?.trim();
+  if (s) {
+    const like = `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    parts.push(`(party_name LIKE ? ESCAPE '\\' OR invoice_no LIKE ? ESCAPE '\\' OR party_phone LIKE ? ESCAPE '\\')`);
+    args.push(like, like, like);
+  }
+  return { sql: parts.join(' AND '), args };
+}
+
+export type BillListItem = InvoiceListRow & { due_date: string | null };
+
+/** One page of bills, newest first. */
+export async function searchBills(
+  db: SQLiteDatabase,
+  businessId: string,
+  q: BillQuery,
+  limit: number,
+  offset = 0,
+): Promise<BillListItem[]> {
+  const w = billWhere(businessId, q);
+  return db.getAllAsync<BillListItem>(
+    `SELECT ${LIST_COLS}, due_date FROM invoices WHERE ${w.sql}
+     ORDER BY invoice_date DESC, created_at DESC, id LIMIT ? OFFSET ?`,
+    ...w.args,
+    limit,
+    offset,
+  );
+}
+
+/** Count, value and unpaid amount of everything the filter matches (not just the loaded page). */
+export async function billTotals(
+  db: SQLiteDatabase,
+  businessId: string,
+  q: BillQuery,
+): Promise<{ count: number; total: number; due: number }> {
+  const w = billWhere(businessId, q);
+  const row = await db.getFirstAsync<{ count: number; total: number | null; due: number | null }>(
+    `SELECT COUNT(*) AS count,
+            SUM(CASE WHEN cancelled_at IS NULL THEN total_paise ELSE 0 END) AS total,
+            SUM(CASE WHEN cancelled_at IS NULL AND ${SALE_DOC} AND ${DUE} > 0 THEN ${DUE} ELSE 0 END) AS due
+     FROM invoices WHERE ${w.sql}`,
+    ...w.args,
+  );
+  return { count: row?.count ?? 0, total: row?.total ?? 0, due: row?.due ?? 0 };
+}
+
+/** Latest sale bills and returns for Home (no quotations, challans or proformas). */
+export async function recentBills(db: SQLiteDatabase, businessId: string, limit = 5): Promise<InvoiceListRow[]> {
   return db.getAllAsync<InvoiceListRow>(
-    `SELECT ${LIST_COLS}
-     FROM invoices WHERE business_id = ? AND deleted_at IS NULL
+    `SELECT ${LIST_COLS} FROM invoices
+     WHERE business_id = ? AND deleted_at IS NULL AND doc_type IN ('tax_invoice', 'bill_of_supply')
      ORDER BY invoice_date DESC, created_at DESC LIMIT ?`,
     businessId,
     limit,
@@ -250,23 +350,6 @@ export async function getInvoice(
     id,
   );
   return { invoice, lines };
-}
-
-export async function salesSummary(
-  db: SQLiteDatabase,
-  businessId: string,
-  fromDate: string,
-): Promise<{ total: number; count: number }> {
-  const row = await db.getFirstAsync<{ total: number | null; count: number }>(
-    `SELECT SUM(CASE WHEN kind IN ${RETURN_KINDS_SQL} THEN -total_paise ELSE total_paise END) AS total,
-            SUM(CASE WHEN kind = 'invoice' THEN 1 ELSE 0 END) AS count
-     FROM invoices
-     WHERE business_id = ? AND deleted_at IS NULL AND cancelled_at IS NULL AND doc_type NOT IN ('quotation', 'delivery_challan', 'proforma')
-       AND invoice_date >= ?`,
-    businessId,
-    fromDate,
-  );
-  return { total: row?.total ?? 0, count: row?.count ?? 0 };
 }
 
 async function changeStock(db: SQLiteDatabase, itemId: string, delta: number, now: string) {
@@ -297,6 +380,8 @@ export async function saveInvoice(
     lines: LineDraft[];
     totals: BillTotals;
     kind?: InvoiceKind;
+    /** New sale bill: use the party's advance (payments not yet on a bill). Default true. */
+    useAdvance?: boolean;
     refInvoice?: { id: string; no: string } | null;
   },
 ): Promise<string> {
@@ -462,6 +547,8 @@ export async function saveInvoice(
       );
     }
 
+    await saveChargesTax(db, id, totals);
+
     // Lines + stock.
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
@@ -535,12 +622,124 @@ export async function saveInvoice(
     }
 
     await refreshInvoiceStatus(db, id);
+    if (
+      !params.invoiceId &&
+      kind === 'invoice' &&
+      draft.partyId &&
+      params.useAdvance !== false &&
+      (draft.docType === 'tax_invoice' || draft.docType === 'bill_of_supply')
+    ) {
+      await applyAdvance(db, id, now);
+    }
     if (params.refInvoice) await refreshInvoiceStatus(db, params.refInvoice.id);
   });
 
   // Cloud backup: mark data as changed (debounced upload, never blocks the UI).
   markDirty(db);
   return id;
+}
+
+/** GST on extra charges (0 when the charges are not taxed). */
+export async function saveChargesTax(db: SQLiteDatabase, invoiceId: string, totals: BillTotals): Promise<void> {
+  await db.runAsync(
+    'UPDATE invoices SET charges_gst_rate = ?, charges_tax_paise = ? WHERE id = ?',
+    totals.chargesGstRate,
+    totals.chargesTaxPaise,
+    invoiceId,
+  );
+}
+
+// ---------- advance ----------
+
+/**
+ * Money the party paid in advance: payments received that are not on any bill,
+ * less money paid back and less what they owed as opening balance.
+ */
+export async function advanceAvailable(db: SQLiteDatabase, partyId: string): Promise<number> {
+  const row = await db.getFirstAsync<{ inn: number | null; out: number | null; opening: number | null }>(
+    `SELECT
+       (SELECT SUM(amount_paise) FROM payments WHERE party_id = p.id AND direction = 'in'
+          AND invoice_id IS NULL AND purchase_id IS NULL AND deleted_at IS NULL) AS inn,
+       (SELECT SUM(amount_paise) FROM payments WHERE party_id = p.id AND direction = 'out'
+          AND invoice_id IS NULL AND purchase_id IS NULL AND deleted_at IS NULL) AS out,
+       p.opening_balance_paise AS opening
+     FROM parties p WHERE p.id = ?`,
+    partyId,
+  );
+  if (!row) return 0;
+  return Math.max(0, (row.inn ?? 0) - (row.out ?? 0) - Math.max(row.opening ?? 0, 0));
+}
+
+/**
+ * Puts the party's advance on a bill, oldest payment first. A payment bigger
+ * than the bill is split; both parts keep one group_id, so the ledger and the
+ * daybook still show it as a single payment. Runs inside the caller's
+ * transaction. Returns the amount used.
+ */
+async function applyAdvance(db: SQLiteDatabase, invoiceId: string, now: string): Promise<number> {
+  const inv = await db.getFirstAsync<{ party_id: string | null; due: number }>(
+    'SELECT party_id, total_paise - received_paise - credited_paise AS due FROM invoices WHERE id = ?',
+    invoiceId,
+  );
+  if (!inv?.party_id || inv.due <= 0) return 0;
+  let left = Math.min(inv.due, await advanceAvailable(db, inv.party_id));
+  if (left <= 0) return 0;
+  const used = left;
+  const rows = await db.getAllAsync<Payment & { business_id: string }>(
+    `SELECT * FROM payments WHERE party_id = ? AND direction = 'in' AND invoice_id IS NULL
+       AND purchase_id IS NULL AND deleted_at IS NULL ORDER BY paid_on, created_at`,
+    inv.party_id,
+  );
+  for (const p of rows) {
+    if (left <= 0) break;
+    const take = Math.min(left, p.amount_paise);
+    if (take === p.amount_paise) {
+      await db.runAsync('UPDATE payments SET invoice_id = ?, updated_at = ? WHERE id = ?', invoiceId, now, p.id);
+    } else {
+      const group = p.group_id ?? p.id;
+      await db.runAsync(
+        'UPDATE payments SET amount_paise = ?, group_id = ?, updated_at = ? WHERE id = ?',
+        p.amount_paise - take,
+        group,
+        now,
+        p.id,
+      );
+      await db.runAsync(
+        `INSERT INTO payments (id, business_id, invoice_id, party_id, source, direction, amount_paise, mode,
+           paid_on, notes, group_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'manual', 'in', ?, ?, ?, ?, ?, ?, ?)`,
+        newId(),
+        p.business_id,
+        invoiceId,
+        p.party_id,
+        take,
+        p.mode,
+        p.paid_on,
+        p.notes,
+        group,
+        p.created_at,
+        now,
+      );
+    }
+    left -= take;
+  }
+  await refreshInvoiceStatus(db, invoiceId);
+  return used - left;
+}
+
+/** Puts a party's advance on its open bills, oldest bill first. Returns the amount used. */
+export async function settleAdvance(db: SQLiteDatabase, partyId: string): Promise<number> {
+  let used = 0;
+  await db.withTransactionAsync(async () => {
+    const now = nowIso();
+    for (const b of await listOpenBills(db, partyId)) {
+      const n = await applyAdvance(db, b.id, now);
+      if (n <= 0) break;
+      used += n;
+    }
+  });
+  if (used > 0) markDirty(db);
+  return used;
 }
 
 export async function getInvoicePayment(
@@ -597,6 +796,53 @@ export async function creditNotesFor(db: SQLiteDatabase, invoiceId: string): Pro
   );
 }
 
+/** True when the document exists and is neither cancelled nor deleted. */
+export async function isLiveInvoice(db: SQLiteDatabase, id: string | null | undefined): Promise<boolean> {
+  if (!id) return false;
+  const r = await db.getFirstAsync<{ id: string }>(
+    'SELECT id FROM invoices WHERE id = ? AND deleted_at IS NULL AND cancelled_at IS NULL',
+    id,
+  );
+  return !!r;
+}
+
+/**
+ * Stock effect of cancelling (dir = 1) or restoring (dir = -1) a document.
+ *
+ * A challan and the bill made from it are ONE delivery: the goods are out as
+ * long as either of them is live. So:
+ * - cancelling a bill whose challan is still live puts stock back to what the
+ *   challan says (bill lines in, challan lines out);
+ * - cancelling a challan that already has a live bill moves nothing.
+ */
+export async function moveDocStock(
+  db: SQLiteDatabase,
+  doc: { id: string; kind: string; doc_type: string; ref_invoice_id: string | null },
+  dir: 1 | -1,
+  now: string,
+): Promise<void> {
+  if (doc.doc_type === 'quotation' || doc.doc_type === 'proforma') return;
+  const move = async (invoiceId: string, sign: number) => {
+    const lines = await db.getAllAsync<{ item_id: string | null; qty: number }>(
+      'SELECT item_id, qty FROM invoice_items WHERE invoice_id = ? AND deleted_at IS NULL',
+      invoiceId,
+    );
+    for (const l of lines) if (l.item_id) await changeStock(db, l.item_id, sign * l.qty, now);
+  };
+  if (isReturnKind(doc.kind as InvoiceKind)) return move(doc.id, -dir);
+  if (doc.doc_type === 'delivery_challan') {
+    if (await isLiveInvoice(db, doc.ref_invoice_id)) return;
+    return move(doc.id, dir);
+  }
+  await move(doc.id, dir);
+  const challans = await db.getAllAsync<{ id: string }>(
+    `SELECT id FROM invoices WHERE ref_invoice_id = ? AND doc_type = 'delivery_challan'
+       AND deleted_at IS NULL AND cancelled_at IS NULL`,
+    doc.id,
+  );
+  for (const c of challans) await move(c.id, -dir);
+}
+
 /** Cancels a bill or credit note: stock goes back, it stops counting in balances. */
 export async function cancelInvoice(db: SQLiteDatabase, invoiceId: string): Promise<'ok' | 'has-credit-notes'> {
   const inv = await db.getFirstAsync<{
@@ -618,13 +864,8 @@ export async function cancelInvoice(db: SQLiteDatabase, invoiceId: string): Prom
     if ((cn?.n ?? 0) > 0) return 'has-credit-notes';
   }
   const now = nowIso();
-  const sign = isReturnKind(inv.kind) ? -1 : 1; // undo what saving did
   await db.withTransactionAsync(async () => {
-    const lines = await db.getAllAsync<{ item_id: string | null; qty: number }>(
-      'SELECT item_id, qty FROM invoice_items WHERE invoice_id = ? AND deleted_at IS NULL',
-      invoiceId,
-    );
-    for (const l of lines) if (l.item_id && inv.doc_type !== 'quotation' && inv.doc_type !== 'proforma') await changeStock(db, l.item_id, sign * l.qty, now);
+    await moveDocStock(db, { ...inv, id: invoiceId }, 1, now);
     // Money already received stays with the party as an advance (not linked to this bill).
     await db.runAsync(
       'UPDATE payments SET invoice_id = NULL, updated_at = ? WHERE invoice_id = ? AND deleted_at IS NULL',
@@ -648,6 +889,7 @@ export async function cancelInvoice(db: SQLiteDatabase, invoiceId: string): Prom
 export type Payment = {
   id: string;
   invoice_id: string | null;
+  purchase_id: string | null;
   party_id: string | null;
   source: string;
   direction: PaymentDirection;
@@ -668,9 +910,10 @@ export async function paymentsForInvoice(db: SQLiteDatabase, invoiceId: string):
 
 /**
  * Records money received (in) or paid (out).
- * With an invoice: linked to that bill.
+ * With an invoice or a purchase: linked to that document.
  * Party "in" without an invoice: adjusted against the oldest unpaid bills first;
- * anything left over stays as an advance.
+ * party "out": against the oldest unpaid purchases first.
+ * Anything left over stays as an advance.
  */
 export async function recordPayment(
   db: SQLiteDatabase,
@@ -678,6 +921,7 @@ export async function recordPayment(
     businessId: string;
     partyId: string | null;
     invoiceId: string | null;
+    purchaseId?: string | null;
     direction: PaymentDirection;
     amountPaise: number;
     mode: PaymentMode;
@@ -687,14 +931,15 @@ export async function recordPayment(
 ): Promise<void> {
   const now = nowIso();
   const groupId = newId();
-  const insert = (invoiceId: string | null, amount: number) =>
+  const insert = (invoiceId: string | null, amount: number, purchaseId: string | null = null) =>
     db.runAsync(
-      `INSERT INTO payments (id, business_id, invoice_id, party_id, source, direction, amount_paise, mode,
+      `INSERT INTO payments (id, business_id, invoice_id, purchase_id, party_id, source, direction, amount_paise, mode,
          paid_on, notes, group_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?)`,
       newId(),
       p.businessId,
       invoiceId,
+      purchaseId,
       p.partyId,
       p.direction,
       amount,
@@ -708,7 +953,10 @@ export async function recordPayment(
 
   await db.withTransactionAsync(async () => {
     const touched: string[] = [];
-    if (p.invoiceId) {
+    if (p.purchaseId) {
+      await insert(null, p.amountPaise, p.purchaseId);
+      await refreshPurchasePaid(db, p.purchaseId);
+    } else if (p.invoiceId) {
       await insert(p.invoiceId, p.amountPaise);
       touched.push(p.invoiceId);
     } else if (p.direction === 'in' && p.partyId) {
@@ -729,6 +977,16 @@ export async function recordPayment(
         left -= take;
       }
       if (left > 0) await insert(null, left);
+    } else if (p.direction === 'out' && p.partyId) {
+      let left = p.amountPaise;
+      for (const o of await listOpenPurchases(db, p.partyId)) {
+        if (left <= 0) break;
+        const take = Math.min(left, o.due);
+        await insert(null, take, o.id);
+        await refreshPurchasePaid(db, o.id);
+        left -= take;
+      }
+      if (left > 0) await insert(null, left);
     } else {
       await insert(null, p.amountPaise);
     }
@@ -742,10 +1000,10 @@ export async function recordPayment(
 export async function deletePayment(db: SQLiteDatabase, paymentId: string): Promise<void> {
   const now = nowIso();
   const row = await db.getFirstAsync<{ group_id: string | null }>('SELECT group_id FROM payments WHERE id = ?', paymentId);
-  const rows = await db.getAllAsync<{ id: string; invoice_id: string | null }>(
+  const rows = await db.getAllAsync<{ id: string; invoice_id: string | null; purchase_id: string | null }>(
     row?.group_id
-      ? 'SELECT id, invoice_id FROM payments WHERE group_id = ? AND deleted_at IS NULL'
-      : 'SELECT id, invoice_id FROM payments WHERE id = ? AND deleted_at IS NULL',
+      ? 'SELECT id, invoice_id, purchase_id FROM payments WHERE group_id = ? AND deleted_at IS NULL'
+      : 'SELECT id, invoice_id, purchase_id FROM payments WHERE id = ? AND deleted_at IS NULL',
     row?.group_id ?? paymentId,
   );
   await db.withTransactionAsync(async () => {
@@ -753,6 +1011,7 @@ export async function deletePayment(db: SQLiteDatabase, paymentId: string): Prom
       await db.runAsync('UPDATE payments SET deleted_at = ?, updated_at = ? WHERE id = ?', now, now, r.id);
     }
     for (const r of rows) if (r.invoice_id) await refreshInvoiceStatus(db, r.invoice_id);
+    for (const r of rows) if (r.purchase_id) await refreshPurchasePaid(db, r.purchase_id);
     // Cloud backup: mark data as changed (debounced upload, never blocks the UI).
     markDirty(db);
   });
@@ -775,12 +1034,21 @@ export async function returnedQty(db: SQLiteDatabase, invoiceId: string): Promis
 
 export type LedgerEntry = {
   id: string; // invoice id or payment group/id
-  type: 'opening' | 'invoice' | 'credit_note' | 'sales_return' | 'payment_in' | 'payment_out';
+  type:
+    | 'opening'
+    | 'invoice'
+    | 'credit_note'
+    | 'sales_return'
+    | 'purchase'
+    | 'purchase_return'
+    | 'payment_in'
+    | 'payment_out';
   date: string;
   ref: string; // bill no. / mode
   amount_paise: number; // + increases what the party owes you
   balance_paise: number; // running balance after this entry
   invoice_id: string | null;
+  purchase_id: string | null;
   cancelled: boolean;
 };
 
@@ -798,6 +1066,31 @@ export async function listOpenBills(
      WHERE party_id = ? AND kind = 'invoice' AND doc_type NOT IN ('quotation', 'delivery_challan', 'proforma') AND deleted_at IS NULL
        AND cancelled_at IS NULL AND status IN ('unpaid', 'partial')
      ORDER BY invoice_date, created_at`,
+    partyId,
+  );
+}
+
+/** Recomputes how much of a purchase is paid. */
+export async function refreshPurchasePaid(db: SQLiteDatabase, purchaseId: string): Promise<void> {
+  await db.runAsync(
+    `UPDATE purchases SET updated_at = ?, paid_paise = COALESCE(
+       (SELECT SUM(amount_paise) FROM payments WHERE purchase_id = purchases.id AND deleted_at IS NULL), 0)
+     WHERE id = ?`,
+    nowIso(),
+    purchaseId,
+  );
+}
+
+/** Unpaid / part-paid purchases from a supplier, oldest first (the order Payment Out uses). */
+export async function listOpenPurchases(
+  db: SQLiteDatabase,
+  partyId: string,
+): Promise<{ id: string; bill_no: string | null; purchase_date: string; due: number }[]> {
+  return db.getAllAsync<{ id: string; bill_no: string | null; purchase_date: string; due: number }>(
+    `SELECT id, supplier_bill_no AS bill_no, purchase_date, total_paise - paid_paise AS due FROM purchases
+     WHERE party_id = ? AND kind = 'purchase' AND on_account = 1 AND deleted_at IS NULL
+       AND total_paise - paid_paise > 0
+     ORDER BY purchase_date, created_at`,
     partyId,
   );
 }
@@ -838,6 +1131,19 @@ export async function partyLedger(db: SQLiteDatabase, partyId: string): Promise<
     partyId,
   );
 
+  const purchases = await db.getAllAsync<{
+    id: string;
+    kind: string;
+    bill_no: string | null;
+    purchase_date: string;
+    total_paise: number;
+    created_at: string;
+  }>(
+    `SELECT id, kind, COALESCE(return_no, supplier_bill_no) AS bill_no, purchase_date, total_paise, created_at
+     FROM purchases WHERE party_id = ? AND on_account = 1 AND deleted_at IS NULL`,
+    partyId,
+  );
+
   type Raw = Omit<LedgerEntry, 'balance_paise'> & { sortKey: string };
   const raw: Raw[] = [];
   if (party && party.opening_balance_paise !== 0) {
@@ -848,6 +1154,7 @@ export async function partyLedger(db: SQLiteDatabase, partyId: string): Promise<
       ref: '',
       amount_paise: party.opening_balance_paise,
       invoice_id: null,
+      purchase_id: null,
       cancelled: false,
       sortKey: `0000${party.created_at}`,
     });
@@ -861,8 +1168,23 @@ export async function partyLedger(db: SQLiteDatabase, partyId: string): Promise<
       ref: b.invoice_no,
       amount_paise: b.cancelled_at ? 0 : sign * b.total_paise,
       invoice_id: b.id,
+      purchase_id: null,
       cancelled: !!b.cancelled_at,
       sortKey: `${b.invoice_date}${b.created_at}`,
+    });
+  }
+  for (const p of purchases) {
+    const isReturn = p.kind === 'purchase_return';
+    raw.push({
+      id: p.id,
+      type: isReturn ? 'purchase_return' : 'purchase',
+      date: p.purchase_date,
+      ref: p.bill_no ?? '',
+      amount_paise: isReturn ? p.total_paise : -p.total_paise,
+      invoice_id: null,
+      purchase_id: p.id,
+      cancelled: false,
+      sortKey: `${p.purchase_date}${p.created_at}`,
     });
   }
   for (const p of pays) {
@@ -873,6 +1195,7 @@ export async function partyLedger(db: SQLiteDatabase, partyId: string): Promise<
       ref: p.mode,
       amount_paise: p.direction === 'out' ? p.amount : -p.amount,
       invoice_id: p.invoice_id,
+      purchase_id: null,
       cancelled: false,
       sortKey: `${p.paid_on}${p.created_at}`,
     });

@@ -123,10 +123,19 @@ export default function PurchasesScreen() {
                     )}
                   </Text>
                 </View>
-                <Text style={[styles.rowAmt, isReturn && styles.returnAmt]}>
-                  {isReturn ? '− ' : ''}
-                  {formatPaise(p.total_paise)}
-                </Text>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={[styles.rowAmt, isReturn && styles.returnAmt]}>
+                    {isReturn ? '− ' : ''}
+                    {formatPaise(p.total_paise)}
+                  </Text>
+                  {!isReturn && p.on_account === 1 ? (
+                    <Text style={[styles.rowMeta, { color: p.paid_paise >= p.total_paise ? colors.success : colors.danger }]}>
+                      {p.paid_paise >= p.total_paise
+                        ? t('paid')
+                        : t('v3_toGive').replace('{amount}', formatPaise(p.total_paise - p.paid_paise))}
+                    </Text>
+                  ) : null}
+                </View>
                 <Pressable onPress={() => confirmDelete(p)} hitSlop={12} style={styles.delBtn}>
                   <Ionicons name="trash-outline" size={18} color={colors.danger} />
                 </Pressable>

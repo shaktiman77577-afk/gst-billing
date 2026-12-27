@@ -8,6 +8,7 @@ import { Text } from '../../src/components/Text';
 import { EmptyState } from '../../src/components/EmptyState';
 import { Fab } from '../../src/components/Fab';
 import { FormHeader } from '../../src/components/FormHeader';
+import { StatusBadge } from '../../src/components/StatusBadge';
 import { SearchBar } from '../../src/components/SearchBar';
 import { ListRow } from '../../src/components/ui';
 import { useApp } from '../../src/context/AppContext';
@@ -81,7 +82,7 @@ function ProformaRow({
   last: boolean;
 }) {
   const cancelled = !!row.cancelled_at;
-  const converted = !!row.ref_invoice_id;
+  const converted = !!row.ref_invoice_no;
   return (
     <ListRow first={first} last={last} onPress={() => router.push(`/proforma/${row.id}`)}>
       <View style={styles.flexOnly}>
@@ -100,7 +101,7 @@ function ProformaRow({
       <View style={styles.right}>
         <Text style={[styles.amount, cancelled && styles.strike]}>{formatPaise(row.total_paise)}</Text>
         {cancelled ? (
-          <Text style={styles.cancelledTag}>{row.status}</Text>
+          <StatusBadge status="cancelled" />
         ) : converted ? (
           <Ionicons name="checkmark-circle" size={18} color={colors.success} />
         ) : null}

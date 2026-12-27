@@ -22,7 +22,9 @@ import {
   InvoiceDraft,
   LineDraft,
   getInvoice,
+  isLiveInvoice,
   refreshInvoiceStatus,
+  saveChargesTax,
   saveInvoice,
 } from './invoices';
 
@@ -86,7 +88,10 @@ export async function listProformas(
 > {
   return db.getAllAsync(
     `SELECT id, invoice_no, invoice_date, party_name, total_paise, status,
-            ref_invoice_id, ref_invoice_no, cancelled_at
+            ref_invoice_id, cancelled_at,
+            -- shown as converted only while that bill stands
+            CASE WHEN EXISTS (SELECT 1 FROM invoices b WHERE b.id = invoices.ref_invoice_id AND b.deleted_at IS NULL AND b.cancelled_at IS NULL)
+                 THEN ref_invoice_no END AS ref_invoice_no
      FROM invoices
      WHERE business_id = ? AND kind = 'invoice' AND doc_type = 'proforma' AND deleted_at IS NULL
      ORDER BY invoice_date DESC, created_at DESC LIMIT ?`,
@@ -206,6 +211,8 @@ export async function saveProforma(
       );
     }
 
+    await saveChargesTax(db, id, totals);
+
     // Lines — no stock movement for proformas.
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
@@ -268,8 +275,9 @@ export async function convertProformaToBill(
   const p = data.invoice;
   if (p.doc_type !== 'proforma') throw new Error('Not a proforma');
   if (p.cancelled_at) throw new Error('Proforma is cancelled');
-  // Idempotent: already converted → return the existing bill instead of duplicating.
-  if (p.ref_invoice_id) return p.ref_invoice_id;
+  // Already converted → return that bill instead of duplicating. If that bill was
+  // cancelled, a new one can be made.
+  if (p.ref_invoice_id && (await isLiveInvoice(db, p.ref_invoice_id))) return p.ref_invoice_id;
 
   const lines: LineDraft[] = data.lines.map((l) => ({
     itemId: l.item_id,
@@ -290,6 +298,7 @@ export async function convertProformaToBill(
     applyGst,
     isIgst,
     chargesPaise: p.charges_paise,
+    chargesGstRate: p.charges_gst_rate,
     roundOff: p.round_off === 1,
   });
 

@@ -62,6 +62,8 @@ export function sampleInvoice(business: Business): { invoice: Invoice; lines: In
     ref_invoice_id: null,
     ref_invoice_no: null,
     credited_paise: 0,
+    charges_gst_rate: 0,
+    charges_tax_paise: 0,
     cancelled_at: null,
     created_at: now,
     updated_at: now,

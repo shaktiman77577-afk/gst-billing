@@ -7,10 +7,12 @@ export function SearchBar({
   value,
   onChange,
   placeholder,
+  autoFocus,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
+  autoFocus?: boolean;
 }) {
   return (
     <View style={styles.wrap}>
@@ -22,6 +24,8 @@ export function SearchBar({
         placeholderTextColor={colors.faint}
         style={styles.input}
         autoCorrect={false}
+        autoFocus={autoFocus}
+        returnKeyType="search"
       />
       {value ? (
         <Pressable onPress={() => onChange('')} hitSlop={8}>
@@ -40,7 +44,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceAlt,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    minHeight: 42,
+    minHeight: 48,
   },
   input: { flex: 1, paddingVertical: 8, fontSize: text.md, color: colors.text },
 });

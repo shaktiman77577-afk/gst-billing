@@ -1,9 +1,9 @@
 import type { TextStyle } from 'react-native';
 
 // One place for all colours, sizes, fonts and shadows.
-// Design language (v2): calm, professional, "big org" look —
-// white surfaces, hairline borders, almost no shadows, refined type
-// (IBM Plex Sans, weights 400/500/600 only), tabular numbers for money.
+// Design language (v3): white cards on a cool grey ground, navy for the one
+// main action, large touch targets and plain words. IBM Plex Sans, weights
+// 400/500/600 only, tabular numbers for money.
 export const colors = {
   primary: '#1E3A8A', // brand navy
   primaryDark: '#172554',
@@ -14,14 +14,14 @@ export const colors = {
   accentSoft: '#FEF3C7',
   text: '#0F172A',
   textSecondary: '#334155', // secondary labels, button text on white
-  muted: '#5B6472', // captions, field labels
-  faint: '#8A94A3', // placeholders, chevrons, inactive tabs
-  border: '#E5E7EB', // card + header borders
-  borderStrong: '#D9DDE3', // input borders
-  divider: '#EEF0F3', // rows inside a card
-  background: '#F6F7F9',
+  muted: '#55607A', // captions, field labels
+  faint: '#7C879B', // placeholders, chevrons, inactive tabs
+  border: '#E1E6EF', // card + header borders
+  borderStrong: '#C6CFE0', // input borders
+  divider: '#E8ECF3', // rows inside a card
+  background: '#F4F6FA',
   card: '#FFFFFF',
-  surfaceAlt: '#F1F3F6', // muted surface — search bars, segmented control
+  surfaceAlt: '#F1F4F9', // muted surface — search bars, segmented control
   danger: '#B91C1C',
   dangerSoft: '#FEE2E2',
   success: '#15803D',
@@ -33,8 +33,8 @@ export const colors = {
   whiteFaint: 'rgba(255,255,255,0.65)',
 };
 
-// Smaller, tighter corners. xl is kept for bottom sheets only.
-export const radius = { sm: 6, md: 8, lg: 12, xl: 16, pill: 999 };
+// xl is kept for bottom sheets only.
+export const radius = { sm: 8, md: 12, lg: 16, xl: 24, pill: 999 };
 
 // Cards rely on hairline borders now, so the default shadows are off.
 // The names stay so existing screens keep compiling.
@@ -57,13 +57,13 @@ export const shadowLg = {
   elevation: 4,
 };
 
-// Refined, smaller scale. Body text is 14.
-export const text = { xs: 12, sm: 13, md: 14, lg: 16, xl: 18, xxl: 22, display: 26 };
+// Readable at arm's length over a shop counter. Body text is 15.
+export const text = { xs: 13, sm: 14, md: 15, lg: 17, xl: 20, xxl: 24, display: 30 };
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28 };
 
 // Standard control heights.
-export const sizes = { control: 44, button: 48, tabBar: 60, header: 56 };
+export const sizes = { control: 48, button: 52, tabBar: 64, header: 56 };
 
 // ---------------------------------------------------------------------------
 // Fonts

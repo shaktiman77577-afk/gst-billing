@@ -34,6 +34,12 @@ export function formatRange(from: string, to: string): string {
 const LIVE_SALE = (t: string) =>
   `${t}.kind = 'invoice' AND ${t}.doc_type IN ('tax_invoice', 'bill_of_supply') AND ${t}.cancelled_at IS NULL AND ${t}.deleted_at IS NULL`;
 
+// Sales documents that change turnover: bills (+) and returns (−).
+const LIVE_SALE_OR_RETURN = (t: string) =>
+  `${t}.kind IN ('invoice', 'credit_note', 'sales_return') AND ${t}.doc_type IN ('tax_invoice', 'bill_of_supply') AND ${t}.cancelled_at IS NULL AND ${t}.deleted_at IS NULL`;
+const SIGN = (t: string) => `(CASE WHEN ${t}.kind = 'invoice' THEN 1 ELSE -1 END)`;
+
+/** Sales in a range, less returns. Home and Reports both use this. `count` = bills only. */
 export type SalesSummary = {
   totalPaise: number;
   taxPaise: number;
@@ -48,12 +54,12 @@ export async function salesSummary(
   to: string,
 ): Promise<SalesSummary> {
   const row = await db.getFirstAsync<SalesSummary>(
-    `SELECT COUNT(*) AS count,
-            COALESCE(SUM(total_paise), 0) AS totalPaise,
-            COALESCE(SUM(cgst_paise + sgst_paise + igst_paise), 0) AS taxPaise,
-            COALESCE(SUM(taxable_paise), 0) AS taxablePaise
+    `SELECT COALESCE(SUM(kind = 'invoice'), 0) AS count,
+            COALESCE(SUM(${SIGN('invoices')} * total_paise), 0) AS totalPaise,
+            COALESCE(SUM(${SIGN('invoices')} * (cgst_paise + sgst_paise + igst_paise)), 0) AS taxPaise,
+            COALESCE(SUM(${SIGN('invoices')} * (taxable_paise + CASE WHEN charges_gst_rate > 0 THEN charges_paise ELSE 0 END)), 0) AS taxablePaise
      FROM invoices
-     WHERE invoices.business_id = ? AND ${LIVE_SALE('invoices')} AND invoices.invoice_date >= ? AND invoices.invoice_date <= ?`,
+     WHERE invoices.business_id = ? AND ${LIVE_SALE_OR_RETURN('invoices')} AND invoices.invoice_date >= ? AND invoices.invoice_date <= ?`,
     businessId,
     from,
     to,
@@ -72,6 +78,7 @@ export type GstRateRow = {
 // Per-rate breakup derived from invoice lines. Intra-state tax is split
 // evenly into CGST/SGST — the same Math.round(tax / 2) split the bill's
 // canonical GST calculation uses, so the report always matches the bill.
+// Returns are taken off, and taxed extra charges (freight etc.) are added.
 export async function gstSummary(
   db: SQLiteDatabase,
   businessId: string,
@@ -79,16 +86,25 @@ export async function gstSummary(
   to: string,
 ): Promise<GstRateRow[]> {
   const rows = await db.getAllAsync<{ rate: number; taxablePaise: number; igstPaise: number; intraTaxPaise: number }>(
-    `SELECT li.gst_rate AS rate,
-            COALESCE(SUM(li.taxable_paise), 0) AS taxablePaise,
-            COALESCE(SUM(CASE WHEN i.is_igst = 1 THEN li.tax_paise ELSE 0 END), 0) AS igstPaise,
-            COALESCE(SUM(CASE WHEN i.is_igst = 0 THEN li.tax_paise ELSE 0 END), 0) AS intraTaxPaise
-     FROM invoice_items li
-     JOIN invoices i ON i.id = li.invoice_id
-     WHERE i.business_id = ? AND ${LIVE_SALE('i')} AND li.deleted_at IS NULL
-       AND i.invoice_date >= ? AND i.invoice_date <= ?
-     GROUP BY li.gst_rate
-     ORDER BY li.gst_rate ASC`,
+    `SELECT rate, SUM(taxable) AS taxablePaise,
+            SUM(CASE WHEN is_igst = 1 THEN tax ELSE 0 END) AS igstPaise,
+            SUM(CASE WHEN is_igst = 0 THEN tax ELSE 0 END) AS intraTaxPaise
+     FROM (
+       SELECT li.gst_rate AS rate, i.is_igst AS is_igst,
+              ${SIGN('i')} * li.taxable_paise AS taxable, ${SIGN('i')} * li.tax_paise AS tax
+       FROM invoice_items li JOIN invoices i ON i.id = li.invoice_id
+       WHERE i.business_id = ? AND ${LIVE_SALE_OR_RETURN('i')} AND li.deleted_at IS NULL
+         AND i.invoice_date >= ? AND i.invoice_date <= ?
+       UNION ALL
+       SELECT i.charges_gst_rate, i.is_igst, ${SIGN('i')} * i.charges_paise, ${SIGN('i')} * i.charges_tax_paise
+       FROM invoices i
+       WHERE i.business_id = ? AND ${LIVE_SALE_OR_RETURN('i')} AND i.charges_gst_rate > 0
+         AND i.invoice_date >= ? AND i.invoice_date <= ?
+     )
+     GROUP BY rate ORDER BY rate`,
+    businessId,
+    from,
+    to,
     businessId,
     from,
     to,
@@ -103,6 +119,68 @@ export async function gstSummary(
       igstPaise: r.igstPaise,
     };
   });
+}
+
+/** GST paid on purchases (input tax), less purchase returns. */
+export type InputTax = { taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number };
+
+export async function inputTaxSummary(
+  db: SQLiteDatabase,
+  businessId: string,
+  from: string,
+  to: string,
+): Promise<InputTax> {
+  const sign = `(CASE WHEN kind = 'purchase_return' THEN -1 ELSE 1 END)`;
+  const row = await db.getFirstAsync<InputTax>(
+    `SELECT COALESCE(SUM(${sign} * taxable_paise), 0) AS taxablePaise,
+            COALESCE(SUM(${sign} * cgst_paise), 0) AS cgstPaise,
+            COALESCE(SUM(${sign} * sgst_paise), 0) AS sgstPaise,
+            COALESCE(SUM(${sign} * igst_paise), 0) AS igstPaise
+     FROM purchases
+     WHERE business_id = ? AND with_gst = 1 AND deleted_at IS NULL AND purchase_date >= ? AND purchase_date <= ?`,
+    businessId,
+    from,
+    to,
+  );
+  return row ?? { taxablePaise: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0 };
+}
+
+/**
+ * Estimated profit = sales without GST (less returns) − cost of the goods sold
+ * − expenses. Cost uses each item's purchase price; `noCost` counts sold items
+ * that have none, so the screen can say the estimate is too high.
+ */
+export type ProfitEstimate = { salesPaise: number; costPaise: number; expensesPaise: number; profitPaise: number; noCost: number };
+
+export async function profitEstimate(
+  db: SQLiteDatabase,
+  businessId: string,
+  from: string,
+  to: string,
+): Promise<ProfitEstimate> {
+  const row = await db.getFirstAsync<{ sales: number | null; cost: number | null; noCost: number }>(
+    `SELECT SUM(${SIGN('i')} * li.taxable_paise) AS sales,
+            SUM(${SIGN('i')} * li.qty * COALESCE(it.purchase_price_paise, 0)) AS cost,
+            COUNT(DISTINCT CASE WHEN li.item_type = 'product' AND it.purchase_price_paise IS NULL THEN li.name END) AS noCost
+     FROM invoice_items li
+     JOIN invoices i ON i.id = li.invoice_id
+     LEFT JOIN items it ON it.id = li.item_id
+     WHERE i.business_id = ? AND ${LIVE_SALE_OR_RETURN('i')} AND li.deleted_at IS NULL
+       AND i.invoice_date >= ? AND i.invoice_date <= ?`,
+    businessId,
+    from,
+    to,
+  );
+  const exp = await db.getFirstAsync<{ total: number | null }>(
+    'SELECT SUM(amount_paise) AS total FROM expenses WHERE business_id = ? AND deleted_at IS NULL AND date >= ? AND date <= ?',
+    businessId,
+    from,
+    to,
+  );
+  const salesPaise = row?.sales ?? 0;
+  const costPaise = Math.round(row?.cost ?? 0);
+  const expensesPaise = exp?.total ?? 0;
+  return { salesPaise, costPaise, expensesPaise, profitPaise: salesPaise - costPaise - expensesPaise, noCost: row?.noCost ?? 0 };
 }
 
 export type TopItem = { name: string; qty: number; amountPaise: number };

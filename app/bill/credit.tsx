@@ -7,7 +7,7 @@ import { Pressable, StyleSheet, Switch, View } from 'react-native';
 import { Text, TextInput } from '../../src/components/Text';
 import { DateField } from '../../src/components/DateField';
 import { FormHeader } from '../../src/components/FormHeader';
-import { Button, Card, Chips, ErrorText, Field, Hairline, Hint, Screen, SectionHeader } from '../../src/components/ui';
+import { Button, Card, Chips, Field, Hairline, Hint, Screen, SectionHeader } from '../../src/components/ui';
 import { useApp } from '../../src/context/AppContext';
 import { formatQty } from '../../src/db/items';
 import {
@@ -155,6 +155,7 @@ export default function CreditNoteScreen() {
       <FormHeader title={t('newCreditNote')} />
       <Screen
         edges={['bottom']}
+        error={error}
         footer={
           <View style={styles.footerRow}>
             <View style={styles.flexOnly}>
@@ -239,8 +240,6 @@ export default function CreditNoteScreen() {
             <Field label={t('notes')} optionalLabel={t('optional')} value={notes} onChangeText={setNotes} />
           </Card>
         ) : null}
-
-        <ErrorText>{error}</ErrorText>
       </Screen>
     </View>
   );
@@ -279,7 +278,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  qty: { minWidth: 40, textAlign: 'center', fontSize: text.md, fontWeight: '800', color: colors.primary, paddingVertical: 2 },
+  qty: { width: 52, textAlign: 'center', fontSize: text.md, fontWeight: '800', color: colors.primary, paddingVertical: 2 },
   row: { flexDirection: 'row', justifyContent: 'space-between' },
   rowLabel: { fontSize: text.md, color: colors.muted },
   rowValue: { fontSize: text.md, color: colors.text, fontWeight: '600' },

@@ -27,11 +27,15 @@ import {
   InvoiceListRow,
   LineDraft,
   getInvoice,
+  isLiveInvoice,
   refreshInvoiceStatus,
   saveInvoice,
 } from './invoices';
 
 export { DUPLICATE_INVOICE_NO };
+
+/** Thrown when editing a challan that already became a bill. */
+export const CHALLAN_HAS_BILL = 'challan-has-bill';
 
 /** Number series for delivery challans: DC/26-27/1, DC/26-27/2, … (own sequence per FY). */
 export const CHALLAN_PREFIX = 'DC';
@@ -76,6 +80,9 @@ export async function saveChallan(
   const { businessId, draft, lines, totals } = params;
   const hard: InvoiceDraft = { ...draft, docType: 'delivery_challan', receivedPaise: 0 };
   if (params.challanId) {
+    // The bill now carries the delivery; changing the challan would move stock twice.
+    const cur = await getInvoice(db, params.challanId);
+    if (await isLiveInvoice(db, cur?.invoice.ref_invoice_id)) throw new Error(CHALLAN_HAS_BILL);
     return saveInvoice(db, {
       businessId,
       invoiceId: params.challanId,
@@ -107,7 +114,10 @@ export async function listChallans(
 ): Promise<InvoiceListRow[]> {
   return db.getAllAsync<InvoiceListRow>(
     `SELECT id, invoice_no, invoice_date, party_name, total_paise, received_paise,
-            credited_paise, status, kind, doc_type, ref_invoice_no
+            credited_paise, status, kind, doc_type,
+            -- shown as converted only while that bill stands
+            CASE WHEN EXISTS (SELECT 1 FROM invoices b WHERE b.id = invoices.ref_invoice_id AND b.deleted_at IS NULL AND b.cancelled_at IS NULL)
+                 THEN ref_invoice_no END AS ref_invoice_no
      FROM invoices
      WHERE business_id = ? AND doc_type = 'delivery_challan' AND deleted_at IS NULL
      ORDER BY invoice_date DESC, created_at DESC LIMIT ?`,
@@ -140,20 +150,35 @@ export async function convertChallanToBill(
   const c = data.invoice;
   if (c.doc_type !== 'delivery_challan') throw new Error('Not a delivery challan');
   if (c.cancelled_at) throw new Error('Challan is cancelled');
-  // Idempotent: already converted → return the existing bill instead of duplicating.
-  if (c.ref_invoice_id) return c.ref_invoice_id;
+  // Already converted → return that bill instead of duplicating. If that bill was
+  // cancelled, a new one can be made.
+  if (c.ref_invoice_id && (await isLiveInvoice(db, c.ref_invoice_id))) return c.ref_invoice_id;
 
   // Challan lines are stored with gstRate 0 (no tax on a challan) — recover
   // each item's real rate from the item master for the new bill.
   const ids = [...new Set(data.lines.map((l) => l.item_id).filter((x): x is string => !!x))];
-  const rates = new Map<string, number>();
+  const master = new Map<string, { gst: number; price: number; withTax: boolean }>();
   if (ids.length > 0) {
-    const rows = await db.getAllAsync<{ id: string; gst_rate: number }>(
-      `SELECT id, gst_rate FROM items WHERE id IN (${ids.map(() => '?').join(',')})`,
+    const rows = await db.getAllAsync<{
+      id: string;
+      gst_rate: number;
+      sales_price_paise: number;
+      sales_price_with_tax: number;
+    }>(
+      `SELECT id, gst_rate, sales_price_paise, sales_price_with_tax FROM items WHERE id IN (${ids.map(() => '?').join(',')})`,
       ...ids,
     );
-    for (const r of rows) rates.set(r.id, r.gst_rate ?? 0);
+    for (const r of rows)
+      master.set(r.id, { gst: r.gst_rate ?? 0, price: r.sales_price_paise, withTax: r.sales_price_with_tax === 1 });
   }
+  // Challans saved by older versions lost the "price includes GST" flag. When
+  // the challan still carries the item's own GST-inclusive price, treat it so —
+  // otherwise GST would be charged on top of a price that already has it.
+  const inclusive = (l: (typeof data.lines)[number]) => {
+    if (l.rate_with_tax === 1) return true;
+    const m = l.item_id ? master.get(l.item_id) : undefined;
+    return !!m && m.withTax && m.price === l.rate_paise;
+  };
   const lines: LineDraft[] = data.lines.map((l) => ({
     itemId: l.item_id,
     itemType: l.item_type,
@@ -162,10 +187,10 @@ export async function convertChallanToBill(
     unit: l.unit,
     qty: l.qty,
     ratePaise: l.rate_paise,
-    rateWithTax: l.rate_with_tax === 1,
+    rateWithTax: inclusive(l),
     discountType: l.discount_type,
     discountValue: l.discount_value,
-    gstRate: l.item_id ? (rates.get(l.item_id) ?? 0) : 0,
+    gstRate: l.item_id ? (master.get(l.item_id)?.gst ?? 0) : 0,
   }));
 
   const applyGst = opts.gstRegistered;
