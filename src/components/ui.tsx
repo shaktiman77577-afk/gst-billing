@@ -1,9 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { ComponentProps, ReactNode, useState } from 'react';
+import { ComponentProps, ReactNode, useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleProp,
@@ -23,14 +22,37 @@ type ScreenProps = {
   children: ReactNode;
   scroll?: boolean;
   footer?: ReactNode; // sticky area at the bottom (e.g. Save button)
+  error?: string | null; // shown right above the footer, so it is never off screen
   edges?: ('top' | 'bottom')[];
   contentStyle?: StyleProp<ViewStyle>;
 };
 
-export function Screen({ children, scroll = true, footer, edges = ['top', 'bottom'], contentStyle }: ScreenProps) {
+/**
+ * Moves its content above the keyboard. Android draws the app edge to edge, so
+ * the window no longer shrinks for the keyboard by itself. The view's own
+ * position on screen (below a header, say) is measured, not guessed.
+ */
+export function KeyboardSpace({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const ref = useRef<View>(null);
+  const [top, setTop] = useState(0);
+  const measure = useCallback(() => {
+    ref.current?.measureInWindow((_x, y) => {
+      if (Number.isFinite(y)) setTop(Math.max(0, Math.round(y)));
+    });
+  }, []);
+  return (
+    <View ref={ref} style={[styles.flex, style]} onLayout={measure} collapsable={false}>
+      <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={top}>
+        {children}
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+export function Screen({ children, scroll = true, footer, error, edges = ['top', 'bottom'], contentStyle }: ScreenProps) {
   return (
     <SafeAreaView style={styles.safe} edges={edges}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardSpace>
         {scroll ? (
           <ScrollView
             contentContainerStyle={[styles.content, contentStyle]}
@@ -42,8 +64,13 @@ export function Screen({ children, scroll = true, footer, edges = ['top', 'botto
         ) : (
           <View style={[styles.flex, styles.content, contentStyle]}>{children}</View>
         )}
+        {error ? (
+          <View style={styles.errorBar}>
+            <ErrorText>{error}</ErrorText>
+          </View>
+        ) : null}
         {footer ? <View style={styles.footer}>{footer}</View> : null}
-      </KeyboardAvoidingView>
+      </KeyboardSpace>
     </SafeAreaView>
   );
 }
@@ -197,7 +224,7 @@ export function Chips<T extends string>({
             style={[styles.chip, selected && styles.chipSelected]}
           >
             {o.icon ? (
-              <Ionicons name={o.icon} size={16} color={selected ? colors.primary : colors.muted} />
+              <Ionicons name={o.icon} size={16} color={selected ? colors.white : colors.muted} />
             ) : null}
             <Text style={[styles.chipLabel, selected && styles.chipLabelSelected]}>{o.label}</Text>
           </Pressable>
@@ -239,8 +266,25 @@ export function Segmented<T extends string>({
   );
 }
 
-// Small uppercase section label ("THIS MONTH", "RECENT BILLS").
-export function Overline({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+// Section label above a group ("This month", "Recent bills").
+export function Overline({
+  children,
+  style,
+  hint,
+}: {
+  children: ReactNode;
+  style?: StyleProp<TextStyle>;
+  /** Small explanation under the label. */
+  hint?: string;
+}) {
+  if (hint) {
+    return (
+      <View style={{ gap: 2 }}>
+        <Text style={[styles.overline, style]}>{children}</Text>
+        <Text style={styles.sectionSubtitle}>{hint}</Text>
+      </View>
+    );
+  }
   return <Text style={[styles.overline, style]}>{children}</Text>;
 }
 
@@ -376,6 +420,7 @@ export function Hairline() {
 }
 
 const styles = StyleSheet.create({
+  errorBar: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, backgroundColor: colors.background },
   safe: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
@@ -388,8 +433,6 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.lg,
     gap: spacing.md,
@@ -421,53 +464,51 @@ const styles = StyleSheet.create({
   helperRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.xs },
   helper: { color: colors.success, fontSize: text.sm },
   button: {
-    minHeight: 48,
-    borderRadius: radius.md,
+    minHeight: 52,
+    borderRadius: radius.md + 2,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
   },
   buttonRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   buttonPrimary: { backgroundColor: colors.primary },
-  buttonOutline: { borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.card },
+  buttonOutline: { backgroundColor: colors.primarySoft },
   buttonDanger: { backgroundColor: colors.dangerSoft },
   buttonTextOnly: { minHeight: 44 },
-  buttonLabel: { fontSize: text.md, fontWeight: '500' },
+  buttonLabel: { fontSize: 16, fontWeight: '700' },
   field: { gap: 6 },
   label: { fontSize: text.xs, fontWeight: '500', color: colors.muted },
   optional: { fontWeight: '400', color: colors.faint },
   inputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 44,
+    minHeight: 50,
     borderWidth: 1,
     borderColor: colors.borderStrong,
     borderRadius: radius.md,
     backgroundColor: colors.card,
     paddingHorizontal: spacing.md,
   },
-  input: { flex: 1, paddingVertical: 10, fontSize: text.md, color: colors.text },
+  input: { flex: 1, paddingVertical: 11, fontSize: text.md, color: colors.text },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
     borderRadius: radius.md,
-    paddingHorizontal: 14,
-    minHeight: 36,
-    backgroundColor: colors.card,
+    paddingHorizontal: 16,
+    minHeight: 44,
+    backgroundColor: colors.primarySoft,
   },
-  chipSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  chipSelected: { backgroundColor: colors.primary },
   chipLabel: { fontSize: text.sm, fontWeight: '500', color: colors.textSecondary },
-  chipLabelSelected: { color: colors.primary, fontWeight: '700' },
+  chipLabelSelected: { color: colors.white, fontWeight: '700' },
   madeWrap: { alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.sm },
   made: { fontSize: text.xs, color: colors.muted, fontWeight: '500' },
   madeHindi: { fontSize: text.xs, color: colors.faint },
   // Elegant row language
   iconChip: { alignItems: 'center', justifyContent: 'center' },
-  menuRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 10, minHeight: 48 },
+  menuRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 10, minHeight: 52 },
   menuTextWrap: { flex: 1 },
   menuTitle: { fontSize: text.md, fontWeight: '500', color: colors.text, lineHeight: 20 },
   menuSubtitle: { fontSize: text.xs, color: colors.muted, marginTop: 1, lineHeight: 16 },
@@ -475,7 +516,7 @@ const styles = StyleSheet.create({
   // Slim card variant for lists: wrap MenuRows + Hairlines in <Card list>.
   list: { paddingVertical: 6, gap: 0 },
   segment: { flexDirection: 'row', backgroundColor: colors.divider, borderRadius: radius.md + 2, padding: 3, gap: 3 },
-  segmentBtn: { flex: 1, height: 36, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  segmentBtn: { flex: 1, height: 44, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   segmentBtnOn: {
     backgroundColor: colors.card,
     shadowColor: '#0F172A',
@@ -491,21 +532,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     backgroundColor: colors.card,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderColor: colors.border,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
   },
-  listRowFirst: { borderTopWidth: 1, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
-  listRowLast: { borderBottomWidth: 1, borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
+  listRowFirst: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
+  listRowLast: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
   listRowDivider: { borderBottomWidth: 1, borderBottomColor: colors.divider },
-  overline: {
-    fontSize: text.xs,
-    lineHeight: 16,
-    fontWeight: '500',
-    color: colors.muted,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-  },
+  overline: { fontSize: text.sm, lineHeight: 20, fontWeight: '700', color: colors.muted },
 });

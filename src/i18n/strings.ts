@@ -1,9 +1,12 @@
 // All app text in one place. 'hi' = Hinglish (Hindi in English letters).
 // To fix a word, change it here. Every key must exist in both languages.
 
+import { v3en, v3hi } from './v3';
+
 export type Language = 'en' | 'hi';
 
 const en = {
+  ...v3en,
   appName: 'GST Billing',
   tagline: 'Invoice Maker',
   taglineHindi: 'आपका हिसाब, आपके हाथ में',
@@ -835,6 +838,7 @@ const en = {
 export type StringKey = keyof typeof en;
 
 const hi: Record<StringKey, string> = {
+  ...v3hi,
   appName: 'GST Billing',
   tagline: 'Invoice Maker',
   taglineHindi: 'आपका हिसाब, आपके हाथ में',

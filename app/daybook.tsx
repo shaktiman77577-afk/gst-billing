@@ -8,9 +8,10 @@ import { Text } from '../src/components/Text';
 import { FormHeader } from '../src/components/FormHeader';
 import { DateRangeButton } from '../src/components/DateRangeButton';
 import { DateRangePicker } from '../src/components/DateRangePicker';
-import { Card, Hairline, IconChip, IconName, Overline } from '../src/components/ui';
+import { Card, Hairline, IconChip, Overline } from '../src/components/ui';
 import { useApp } from '../src/context/AppContext';
-import { Daybook, getDaybook, getDaybookRange } from '../src/db/daybook';
+import { Daybook, getDaybook } from '../src/db/daybook';
+import { PaymentMode } from '../src/db/invoices';
 import { expenseCategoryLabel } from '../src/db/expenses';
 import { DateRange } from '../src/lib/dateRange';
 import { formatDate, fromIsoDate, toIsoDate, todayIso } from '../src/lib/dates';
@@ -56,8 +57,7 @@ export default function DaybookScreen() {
 
   const reload = useCallback(() => {
     if (!businessId) return;
-    if (dbRange) getDaybookRange(db, businessId, dbRange.from, dbRange.to).then(setData);
-    else getDaybook(db, businessId, day).then(setData);
+    void getDaybook(db, businessId, dbRange?.from ?? day, dbRange?.to ?? day).then(setData);
   }, [db, businessId, day, dbRange]);
 
   useFocusEffect(
@@ -76,11 +76,13 @@ export default function DaybookScreen() {
 
   const salesTotal = sum(data?.sales ?? []);
   const receivedTotal = sum(data?.paymentsIn ?? []);
+  const paidTotal = sum(data?.paymentsOut ?? []);
+  // Modes are saved as cash / upi / …; old or odd values are shown as they are.
+  const modeName = (m: string) => (['cash', 'upi', 'card', 'bank', 'cheque'].includes(m) ? t(m as PaymentMode) : m);
   const expenseTotal = sum(data?.expenses ?? []);
   const purchaseTotal = sum(data?.purchases ?? []);
 
   const section = (
-    icon: IconName,
     title: string,
     total: number,
     count: number,
@@ -90,7 +92,7 @@ export default function DaybookScreen() {
     <Card>
       <View style={styles.sectionHead}>
         <View style={styles.sectionGrow}>
-          <Overline>{title} subtitle={`${count} · ${formatPaise(total)}`}</Overline>
+          <Overline hint={`${count} · ${formatPaise(total)}`}>{title}</Overline>
         </View>
         {action}
       </View>
@@ -179,7 +181,6 @@ export default function DaybookScreen() {
         </Card>
 
         {section(
-          'receipt-outline',
           t('dbk_sales'),
           salesTotal,
           data?.sales.length ?? 0,
@@ -195,7 +196,6 @@ export default function DaybookScreen() {
         )}
 
         {section(
-          'arrow-down-circle-outline',
           t('dbk_paymentsIn'),
           receivedTotal,
           data?.paymentsIn.length ?? 0,
@@ -205,7 +205,7 @@ export default function DaybookScreen() {
                 <EntryRow
                   key={p.id}
                   title={p.party_name ?? '—'}
-                  meta={p.note ?? p.mode}
+                  meta={[modeName(p.mode), p.note].filter(Boolean).join(' · ')}
                   amount={p.amount_paise}
                   tint={colors.success}
                 />
@@ -213,7 +213,23 @@ export default function DaybookScreen() {
         )}
 
         {section(
-          'wallet-outline',
+          t('v3_moneyOutPayments'),
+          paidTotal,
+          data?.paymentsOut.length ?? 0,
+          (data?.paymentsOut.length ?? 0) === 0
+            ? empty
+            : data!.paymentsOut.map((p) => (
+                <EntryRow
+                  key={p.id}
+                  title={p.party_name ?? '—'}
+                  meta={[modeName(p.mode), p.note].filter(Boolean).join(' · ')}
+                  amount={p.amount_paise}
+                  tint={colors.danger}
+                />
+              )),
+        )}
+
+        {section(
           t('dbk_expenses'),
           expenseTotal,
           data?.expenses.length ?? 0,
@@ -223,7 +239,7 @@ export default function DaybookScreen() {
                 <EntryRow
                   key={e.id}
                   title={expenseCategoryLabel(e.category, t)}
-                  meta={[e.payment_mode, e.note].filter(Boolean).join(' · ') || null}
+                  meta={[modeName(e.payment_mode), e.note].filter(Boolean).join(' · ') || null}
                   amount={e.amount_paise}
                   tint={colors.danger}
                 />
@@ -240,22 +256,18 @@ export default function DaybookScreen() {
         )}
 
         {section(
-          'cart-outline',
           t('dbk_purchases'),
           purchaseTotal,
           data?.purchases.length ?? 0,
-          !(data?.purchasesAvailable ?? true) ? (
-            <Text style={styles.emptyText}>{t('dbk_purchasesPending')}</Text>
-          ) : (data?.purchases.length ?? 0) === 0 ? (
+          (data?.purchases.length ?? 0) === 0 ? (
             empty
           ) : (
             data!.purchases.map((p) => (
               <EntryRow
                 key={p.id}
-                title={`${p.bill_no}${p.party_name ? ` · ${p.party_name}` : ''}`}
+                title={[p.bill_no, p.party_name].filter(Boolean).join(' · ')}
                 meta={p.note}
                 amount={p.total_paise}
-                tint={colors.danger}
               />
             ))
           ),
@@ -272,14 +284,12 @@ const styles = StyleSheet.create({
   sectionGrow: { flex: 1 },
   dateNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   navBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: radius.md,
     backgroundColor: colors.card,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
   },
   dateLabel: { fontSize: 14, fontWeight: '700', color: colors.text, minWidth: 150, textAlign: 'center' },
   todayBtn: {

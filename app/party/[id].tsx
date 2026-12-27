@@ -101,6 +101,8 @@ export default function PartyFormScreen() {
       if (isNew) await createParty(db, businessId, input);
       else await updateParty(db, id, input);
       router.back();
+    } catch (err) {
+      setErrors({ name: `${t('somethingWrong')} (${String((err as Error)?.message ?? err)})` });
     } finally {
       setSaving(false);
     }
@@ -222,7 +224,7 @@ export default function PartyFormScreen() {
         </Card>
 
         <Card>
-          <Overline>{t('sectionOpening')} subtitle={t('openingHint')}</Overline>
+          <Overline hint={t('openingHint')}>{t('sectionOpening')}</Overline>
           <Field
             label={t('amount')}
             optionalLabel={t('optional')}

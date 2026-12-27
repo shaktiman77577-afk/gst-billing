@@ -1,16 +1,17 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '../../src/components/Text';
 import { DateField } from '../../src/components/DateField';
 import { FormHeader } from '../../src/components/FormHeader';
 import { PartyPicker } from '../../src/components/PartyPicker';
-import { Button, Chips, ErrorText, Field, Label, Overline, Screen, Segmented } from '../../src/components/ui';
+import { Button, Chips, Field, Label, Overline, Screen, Segmented } from '../../src/components/ui';
 import { useApp } from '../../src/context/AppContext';
-import { getInvoice, listOpenBills, PaymentDirection, PaymentMode, recordPayment } from '../../src/db/invoices';
+import { getInvoice, listOpenBills, listOpenPurchases, PaymentDirection, PaymentMode, recordPayment } from '../../src/db/invoices';
 import { getParty, getPartyBalance, listParties, PartyWithBalance } from '../../src/db/parties';
+import { getPurchase } from '../../src/db/purchases';
 import { formatDate, todayIso } from '../../src/lib/dates';
 import { formatPaise, paiseToInput, toPaise } from '../../src/lib/money';
 import { colors, radius, spacing, tabular, text } from '../../src/theme';
@@ -20,19 +21,33 @@ const MODES: PaymentMode[] = ['cash', 'upi', 'card', 'bank', 'cheque'];
 export default function PaymentScreen() {
   const db = useSQLiteContext();
   const { t, businessId } = useApp();
-  const params = useLocalSearchParams<{ partyId?: string; invoiceId?: string; direction?: string }>();
+  const params = useLocalSearchParams<{
+    partyId?: string;
+    invoiceId?: string;
+    purchaseId?: string;
+    direction?: string;
+  }>();
   const invoiceId = params.invoiceId || null;
-  const [direction, setDirection] = useState<PaymentDirection>(params.direction === 'out' ? 'out' : 'in');
+  const purchaseId = params.purchaseId || null;
+  const forDoc = !!(invoiceId || purchaseId); // money for one bill
+  const [direction, setDirection] = useState<PaymentDirection>(
+    purchaseId || params.direction === 'out' ? 'out' : 'in',
+  );
   // Dashboard / parties quick actions launch this screen with only a direction —
   // the user must pick a party here (bill detail and party ledger pass it).
-  const needsParty = !invoiceId && !params.partyId;
+  const needsParty = !forDoc && !params.partyId;
 
   const [partyId, setPartyId] = useState<string | null>(params.partyId || null);
   const [who, setWho] = useState('');
   const [whoSub, setWhoSub] = useState('');
   const [partyBal, setPartyBal] = useState<number | null>(null); // + party owes you
   const [due, setDue] = useState<number | null>(null); // bill balance (when paying a bill)
-  const [openBills, setOpenBills] = useState<{ id: string; invoice_no: string; invoice_date: string; due: number }[]>([]);
+  // Unpaid bills (in) and unpaid purchases (out) of this party, oldest first.
+  const [open, setOpen] = useState<Record<PaymentDirection, { id: string; no: string; date: string; due: number }[]>>({
+    in: [],
+    out: [],
+  });
+  const suggestedText = useRef(''); // the amount we filled in, so it can follow in/out
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(todayIso());
   const [mode, setMode] = useState<PaymentMode>('cash');
@@ -50,9 +65,20 @@ export default function PaymentScreen() {
     setWho(p.name);
     setWhoSub([p.gstin, p.phone].filter(Boolean).join(' · '));
     setPartyBal(bal);
-    setOpenBills(await listOpenBills(db, id));
-    const suggested = direction === 'in' ? Math.max(bal, 0) : Math.max(-bal, 0);
-    if (suggested > 0 && amount.trim() === '') setAmount(paiseToInput(suggested));
+    const [bills, purchases] = await Promise.all([listOpenBills(db, id), listOpenPurchases(db, id)]);
+    setOpen({
+      in: bills.map((b) => ({ id: b.id, no: b.invoice_no, date: b.invoice_date, due: b.due })),
+      out: purchases.map((b) => ({ id: b.id, no: b.bill_no || t('v3_againstPurchase'), date: b.purchase_date, due: b.due })),
+    });
+    suggest(bal, direction);
+  };
+
+  // Fill the full balance, unless the user already typed an amount.
+  const suggest = (bal: number, dir: PaymentDirection) => {
+    if (amount.trim() !== '' && amount !== suggestedText.current) return;
+    const due = Math.max(dir === 'in' ? bal : -bal, 0);
+    suggestedText.current = due > 0 ? paiseToInput(due) : '';
+    setAmount(suggestedText.current);
   };
 
   useEffect(() => {
@@ -67,14 +93,39 @@ export default function PaymentScreen() {
         setWhoSub(inv.invoice_no);
         setDue(d);
         setAmount(paiseToInput(Math.max(d, 0)));
+      } else if (purchaseId) {
+        const data = await getPurchase(db, purchaseId);
+        if (!data) return;
+        const p = data.purchase;
+        setPartyId(p.party_id);
+        setWho(p.party_name);
+        setWhoSub(p.supplier_bill_no ?? '');
+        setDue(p.total_paise - p.paid_paise);
+        setAmount(paiseToInput(Math.max(p.total_paise - p.paid_paise, 0)));
       } else if (params.partyId) {
         await fillParty(params.partyId);
-      } else if (businessId) {
-        listParties(db, businessId).then(setParties);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [db, invoiceId, params.partyId, businessId]);
+  }, [db, invoiceId, purchaseId, params.partyId]);
+
+  // Reload when coming back from "New party", and pick the one just added.
+  const fillRef = useRef(fillParty);
+  fillRef.current = fillParty;
+  const known = useRef<Set<string> | null>(null);
+  const adding = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!needsParty || !businessId) return;
+      listParties(db, businessId).then((ps) => {
+        setParties(ps);
+        const added = adding.current && known.current ? ps.find((p) => !known.current!.has(p.id)) : undefined;
+        known.current = new Set(ps.map((p) => p.id));
+        adding.current = false;
+        if (added) void fillRef.current(added.id);
+      });
+    }, [db, businessId, needsParty]),
+  );
 
   const isIn = direction === 'in';
   const paise = toPaise(amount) ?? 0;
@@ -84,21 +135,21 @@ export default function PaymentScreen() {
   const fullAmount =
     due !== null ? Math.max(due, 0) : partyBal !== null ? Math.max(isIn ? partyBal : -partyBal, 0) : 0;
 
-  // Payment In without a bill is spread over open bills, oldest first
+  // Without a bill, the money is spread over the unpaid bills (or purchases), oldest first
   // (same rule as recordPayment).
   const allocation = useMemo(() => {
-    if (!isIn || invoiceId || paise <= 0) return [];
+    if (forDoc || paise <= 0) return [];
     let left = paise;
-    const out: { no: string; date: string; take: number; due: number }[] = [];
-    for (const b of openBills) {
+    const out: { id: string; no: string; date: string; take: number; due: number }[] = [];
+    for (const b of open[direction]) {
       if (left <= 0) break;
       const take = Math.min(left, b.due);
       if (take <= 0) continue;
-      out.push({ no: b.invoice_no, date: b.invoice_date, take, due: b.due });
+      out.push({ id: b.id, no: b.no, date: b.date, take, due: b.due });
       left -= take;
     }
     return out;
-  }, [isIn, invoiceId, paise, openBills]);
+  }, [direction, forDoc, paise, open]);
 
   const balAfter =
     due !== null ? due - paise : partyBal !== null ? (isIn ? partyBal - paise : partyBal + paise) : null;
@@ -115,6 +166,7 @@ export default function PaymentScreen() {
         businessId,
         partyId,
         invoiceId,
+        purchaseId,
         direction,
         amountPaise: paise,
         mode,
@@ -122,6 +174,8 @@ export default function PaymentScreen() {
         notes: notes.trim() || null,
       });
       router.back();
+    } catch (e) {
+      setError(`${t('somethingWrong')} (${String((e as Error)?.message ?? e)})`);
     } finally {
       setSaving(false);
     }
@@ -141,6 +195,7 @@ export default function PaymentScreen() {
       <FormHeader title={isIn ? t('paymentIn') : t('paymentOut')} />
       <Screen
         edges={['bottom']}
+        error={error}
         footer={
           <View style={styles.footer}>
             <View style={styles.flexOnly}>
@@ -157,20 +212,23 @@ export default function PaymentScreen() {
           </View>
         }
       >
-        {!invoiceId ? (
+        {!forDoc ? (
           <Segmented
             options={[
               { value: 'in', label: t('paymentInTitle') },
               { value: 'out', label: t('paymentOutTitle') },
             ]}
             value={direction}
-            onChange={(v) => setDirection(v as PaymentDirection)}
+            onChange={(v) => {
+              setDirection(v);
+              if (partyBal !== null) suggest(partyBal, v);
+            }}
           />
         ) : null}
 
         {/* Party / bill */}
         <View style={styles.card}>
-          <Overline>{invoiceId ? t('v2_againstBill') : t('party')}</Overline>
+          <Overline>{invoiceId ? t('v2_againstBill') : purchaseId ? t('v3_againstPurchase') : t('party')}</Overline>
           <Pressable
             disabled={!needsParty}
             onPress={() => setPartyOpen(true)}
@@ -184,7 +242,7 @@ export default function PaymentScreen() {
                 {who || t('chooseParty')}
               </Text>
               {whoSub || fullAmount > 0 ? (
-                <Text style={styles.partySub} numberOfLines={1}>
+                <Text style={styles.partySub} numberOfLines={2}>
                   {[whoSub, fullAmount > 0 ? `${due !== null ? t('balanceDue') : isIn ? t('toCollect') : t('toPay')} ${formatPaise(fullAmount)}` : null]
                     .filter(Boolean)
                     .join(' · ')}
@@ -238,7 +296,7 @@ export default function PaymentScreen() {
           <View style={styles.preview}>
             <Text style={styles.previewHint}>{t('autoAdjustHint')}</Text>
             {allocation.map((a) => (
-              <View key={a.no} style={styles.previewRow}>
+              <View key={a.id} style={styles.previewRow}>
                 <Text style={styles.previewBill} numberOfLines={1}>
                   {a.no} · {formatDate(a.date)}
                 </Text>
@@ -251,8 +309,6 @@ export default function PaymentScreen() {
             ))}
           </View>
         ) : null}
-
-        <ErrorText>{error}</ErrorText>
       </Screen>
       <PartyPicker
         visible={partyOpen}
@@ -260,9 +316,11 @@ export default function PaymentScreen() {
         onClose={() => setPartyOpen(false)}
         onPick={(p) => {
           setPartyOpen(false);
-          if (p) void fillParty(p.id); // cash row = close without picking
+          if (p) void fillParty(p.id);
         }}
+        hideNull
         onAddNew={() => {
+          adding.current = true;
           setPartyOpen(false);
           router.push('/party/new');
         }}
@@ -276,8 +334,6 @@ const styles = StyleSheet.create({
   flexOnly: { flex: 1, minWidth: 0 },
   card: {
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.lg,
     gap: spacing.sm,

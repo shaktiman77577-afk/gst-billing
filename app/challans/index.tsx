@@ -7,7 +7,7 @@ import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '../../src/components/Text';
 import { EmptyState } from '../../src/components/EmptyState';
 import { Fab } from '../../src/components/Fab';
-import { Header } from '../../src/components/Header';
+import { FormHeader } from '../../src/components/FormHeader';
 import { SearchBar } from '../../src/components/SearchBar';
 import { StatusBadge } from '../../src/components/StatusBadge';
 import { ListRow } from '../../src/components/ui';
@@ -52,7 +52,7 @@ function ChallanRow({
       </View>
       <View style={styles.right}>
         <Text style={[styles.amount, cancelled && styles.strike]}>{formatPaise(challan.total_paise)}</Text>
-        <StatusBadge status={challan.status} kind={challan.kind} />
+        {cancelled ? <StatusBadge status={challan.status} kind={challan.kind} /> : null}
       </View>
     </ListRow>
   );
@@ -87,9 +87,10 @@ export default function ChallansScreen() {
   return (
     <View style={styles.flex}>
       <StatusBar style="dark" />
-      <Header title={t('ch_title')}>
+      <FormHeader title={t('ch_title')} />
+      <View style={styles.searchBar}>
         <SearchBar value={query} onChange={setQuery} placeholder={t('ch_search')} />
-      </Header>
+      </View>
       <FlatList
         data={visible}
         keyExtractor={(c) => c.id}
@@ -114,6 +115,7 @@ export default function ChallansScreen() {
 }
 
 const styles = StyleSheet.create({
+  searchBar: { backgroundColor: colors.card, paddingHorizontal: 16, paddingVertical: 12 },
   flex: { flex: 1, backgroundColor: colors.background },
   flexOnly: { flex: 1, minWidth: 0 },
   list: { padding: 16, paddingBottom: 96 },

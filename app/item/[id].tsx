@@ -119,6 +119,8 @@ export default function ItemFormScreen() {
       if (isNew) await createItem(db, businessId, input);
       else await updateItem(db, id, input);
       router.back();
+    } catch (err) {
+      setErrors({ name: `${t('somethingWrong')} (${String((err as Error)?.message ?? err)})` });
     } finally {
       setSaving(false);
     }

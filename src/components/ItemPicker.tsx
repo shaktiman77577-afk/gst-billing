@@ -9,12 +9,13 @@ import { formatPaise } from '../lib/money';
 import { colors, radius, text } from '../theme';
 import { QTY_PATTERN } from './BillLineCard';
 import { SearchBar } from './SearchBar';
-import { Button } from './ui';
+import { Button, KeyboardSpace, Overline } from './ui';
 
 type Props = {
   visible: boolean;
   items: Item[];
   counts: Record<string, number>; // itemId → qty already in the bill
+  recent?: number; // how many rows at the top are "used recently"
   onClose: () => void;
   onAdd: (item: Item) => void;
   onRemoveOne: (item: Item) => void;
@@ -68,18 +69,19 @@ function PickerQtyStepper({
 }
 
 // Tap an item to add it; tap again to add one more.
-export function ItemPicker({ visible, items, counts, onClose, onAdd, onRemoveOne, onSetQty, onAddNew }: Props) {
+export function ItemPicker({ visible, items, counts, recent = 0, onClose, onAdd, onRemoveOne, onSetQty, onAddNew }: Props) {
   const { t } = useApp();
   const [query, setQuery] = useState('');
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? items.filter((i) => i.name.toLowerCase().includes(q) || (i.hsn ?? '').includes(q)) : items;
   }, [items, query]);
-  const totalCount = Object.values(counts).reduce((s, n) => s + n, 0);
+  const lineCount = Object.values(counts).filter((n) => n > 0).length;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={styles.safe}>
+        <KeyboardSpace>
         <View style={styles.header}>
           <Pressable onPress={onClose} hitSlop={10}>
             <Ionicons name="close" size={26} color={colors.text} />
@@ -100,10 +102,14 @@ export function ItemPicker({ visible, items, counts, onClose, onAdd, onRemoveOne
               <Text style={styles.newText}>{t('newItemShort')}</Text>
             </Pressable>
           }
-          renderItem={({ item }) => {
+          renderItem={({ item, index }) => {
             const n = counts[item.id] ?? 0;
             const low = isLowStock(item);
             return (
+              <>
+              {!query && recent > 0 && (index === 0 || index === recent) ? (
+                <Overline style={styles.group}>{index === 0 ? t('v3_recent') : t('v3_allNames')}</Overline>
+              ) : null}
               <Pressable style={[styles.row, n > 0 && styles.rowActive]} onPress={() => onAdd(item)}>
                 <View style={styles.flex}>
                   <Text style={styles.name} numberOfLines={1}>
@@ -131,27 +137,29 @@ export function ItemPicker({ visible, items, counts, onClose, onAdd, onRemoveOne
                   <Ionicons name="add-circle" size={28} color={colors.primary} />
                 )}
               </Pressable>
+              </>
             );
           }}
         />
         <View style={styles.footer}>
           <Button
-            label={totalCount > 0 ? `${t('done')} (${formatQty(totalCount)})` : t('done')}
-            icon="checkmark"
+            label={lineCount > 0 ? `${t('done')} · ${t('v3_items').replace('{n}', String(lineCount))}` : t('done')}
             onPress={onClose}
           />
         </View>
+        </KeyboardSpace>
       </SafeAreaView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  group: { marginTop: 6, marginBottom: 6 },
   safe: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, backgroundColor: colors.card },
   title: { fontSize: text.xl, fontWeight: '700', color: colors.text },
-  searchWrap: { padding: 12, backgroundColor: colors.primarySoft },
+  searchWrap: { padding: 12, backgroundColor: colors.card },
   list: { padding: 12, gap: 8, paddingBottom: 24 },
   newRow: {
     flexDirection: 'row',
@@ -190,15 +198,15 @@ const styles = StyleSheet.create({
     padding: 3,
   },
   stepBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     backgroundColor: colors.card,
     alignItems: 'center',
     justifyContent: 'center',
   },
   countInput: {
-    minWidth: 48,
+    width: 52,
     textAlign: 'center',
     fontWeight: '800',
     fontSize: text.md,

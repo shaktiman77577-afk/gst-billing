@@ -33,7 +33,7 @@ export default function SalesReportScreen() {
     if (!business) return;
     const [s, b] = await Promise.all([
       salesSummary(db, business.id, range.from, range.to),
-      billsInRange(db, business.id, range.from, range.to),
+      billsInRange(db, business.id, range.from, range.to, 1000),
     ]);
     setSummary(s);
     setBills(b);

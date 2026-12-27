@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppAlert } from '../../src/components/AppDialog';
 import { Text } from '../../src/components/Text';
@@ -31,7 +31,7 @@ export default function ItemsScreen() {
   const [sharing, setSharing] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const params = useLocalSearchParams<{ filter?: string }>();
+  const params = useLocalSearchParams<{ filter?: string; at?: string }>();
 
   useFocusEffect(
     useCallback(() => {
@@ -40,9 +40,14 @@ export default function ItemsScreen() {
         setItems(rows);
         setLoaded(true);
       });
-      if (params.filter === 'low') setFilter('low');
-    }, [db, businessId, params.filter]),
+    }, [db, businessId]),
   );
+
+  // "3 items are low" on Home opens this list filtered. `at` changes on every
+  // tap, so the filter is set once and stays free to change afterwards.
+  useEffect(() => {
+    if (params.filter === 'low') setFilter('low');
+  }, [params.filter, params.at]);
 
   const lowCount = useMemo(() => items.filter(isLowStock).length, [items]);
   const serviceCount = useMemo(() => items.filter((i) => i.item_type === 'service').length, [items]);
@@ -101,7 +106,7 @@ export default function ItemsScreen() {
     <View style={styles.flex}>
       <StatusBar style="dark" />
       <Header
-        title={t('tabItems')}
+        title={t('v3_tabStock')}
         right={
           showShare ? (
             <Pressable
@@ -266,8 +271,6 @@ const styles = StyleSheet.create({
   summary: {
     flexDirection: 'row',
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
     borderRadius: radius.lg,
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.lg,
@@ -281,14 +284,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     backgroundColor: colors.card,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderColor: colors.border,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
   },
-  rowFirst: { borderTopWidth: 1, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
-  rowLast: { borderBottomWidth: 1, borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
+  rowFirst: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
+  rowLast: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
   rowDivider: { borderBottomWidth: 1, borderBottomColor: colors.divider },
   avatar: {
     width: 36,

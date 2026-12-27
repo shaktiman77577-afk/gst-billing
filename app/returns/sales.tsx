@@ -13,7 +13,7 @@ import { Text, TextInput } from '../../src/components/Text';
 import { DateField } from '../../src/components/DateField';
 import { EmptyState } from '../../src/components/EmptyState';
 import { FormHeader } from '../../src/components/FormHeader';
-import { Button, Card, ErrorText, Field, Hairline, Hint, MenuRow, Screen, SectionHeader } from '../../src/components/ui';
+import { Button, Card, Field, Hairline, Hint, MenuRow, Screen, SectionHeader } from '../../src/components/ui';
 import { useApp } from '../../src/context/AppContext';
 import { formatQty } from '../../src/db/items';
 import {
@@ -168,6 +168,7 @@ export default function SalesReturnScreen() {
       <FormHeader title={t('newSalesReturn')} />
       <Screen
         edges={['bottom']}
+        error={error}
         footer={
           inv ? (
             <View style={styles.footerRow}>
@@ -280,8 +281,6 @@ export default function SalesReturnScreen() {
                 <Field label={t('notes')} optionalLabel={t('optional')} value={notes} onChangeText={setNotes} />
               </Card>
             ) : null}
-
-            <ErrorText>{error}</ErrorText>
           </>
         )}
       </Screen>
@@ -322,7 +321,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  qty: { minWidth: 40, textAlign: 'center', fontWeight: '800', color: colors.primary, paddingVertical: 2 },
+  qty: { width: 52, textAlign: 'center', fontWeight: '800', color: colors.primary, paddingVertical: 2 },
   row: { flexDirection: 'row', justifyContent: 'space-between' },
   rowLabel: { fontSize: 14, color: colors.muted },
   rowValue: { fontSize: 14, color: colors.text, fontWeight: '600' },

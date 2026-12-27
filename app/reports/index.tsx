@@ -14,21 +14,22 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useApp } from '../../src/context/AppContext';
 import { useBusiness } from '../../src/hooks/useBusiness';
 import { formatPaise } from '../../src/lib/money';
-import { receivablesTotal, salesSummary } from '../../src/lib/reports';
-import { toIsoDate } from '../../src/lib/dates';
+import { ProfitEstimate, profitEstimate, receivablesTotal, salesSummary } from '../../src/lib/reports';
+import { monthStartIso, todayIso, toIsoDate } from '../../src/lib/dates';
 import { exportGstr1Csv } from '../../src/lib/gstr1';
-import { exportGstr1Json, fpForDate, fpLabel, shiftFp } from '../../src/lib/gstr1json';
+import { exportGstr1Json, fpForDate, fpLabel, gstr1Issues, shiftFp } from '../../src/lib/gstr1json';
 import { exportTallyXml } from '../../src/lib/tally';
 import { DateRange, makeRange } from '../../src/lib/dateRange';
 import { colors, radius, spacing, tabular, text } from '../../src/theme';
 
 export default function ReportsScreen() {
   const db = useSQLiteContext();
-  const { t, language } = useApp();
+  const { t } = useApp();
   const business = useBusiness();
   const [due, setDue] = useState<number | null>(null);
   // Last 6 calendar months (oldest first) — sales total + GST for the chart.
   const [months, setMonths] = useState<{ label: string; total: number; tax: number }[]>([]);
+  const [profit, setProfit] = useState<ProfitEstimate | null>(null);
   const [exporting, setExporting] = useState(false);
   const [fp, setFp] = useState(() => fpForDate(new Date()));
   const [exportingJson, setExportingJson] = useState(false);
@@ -36,11 +37,18 @@ export default function ReportsScreen() {
   const [talSheet, setTalSheet] = useState(false);
   const [tallying, setTallying] = useState(false);
 
-  const onExportGstr1 = useCallback(async () => {
+  // First and last day of the month chosen for the GST exports.
+  const fpDays = (): [string, string] => {
+    const m = Number(fp.slice(0, 2));
+    const y = Number(fp.slice(2));
+    return [toIsoDate(new Date(y, m - 1, 1)), toIsoDate(new Date(y, m, 0))];
+  };
+
+  const onExportGstr1 = async () => {
     if (!business || exporting) return;
     setExporting(true);
     try {
-      const uri = await exportGstr1Csv(db, business.id, business.name);
+      const uri = await exportGstr1Csv(db, business.id, business.name, ...fpDays());
       if (!uri) {
         AppAlert.alert(t('g1_noDataTitle'), t('g1_noData'));
       } else {
@@ -51,14 +59,29 @@ export default function ReportsScreen() {
     } finally {
       setExporting(false);
     }
-  }, [business, db, exporting, t]);
+  };
 
-  const onExportGstr1Json = useCallback(async () => {
+  const onExportGstr1Json = async () => {
     if (!business || exportingJson) return;
     if (!business.gstin || !business.gstin.trim()) {
       AppAlert.alert(t('gj_noGstinTitle'), t('gj_noGstin'));
       return;
     }
+    // Items without HSN silently drop out of the HSN table, so say it first.
+    const { itemsWithoutHsn } = await gstr1Issues(db, business.id, fp);
+    if (itemsWithoutHsn.length > 0) {
+      const names = itemsWithoutHsn.slice(0, 6).join(', ') + (itemsWithoutHsn.length > 6 ? ` +${itemsWithoutHsn.length - 6}` : '');
+      AppAlert.alert(t('v3_hsnMissingTitle'), t('v3_hsnMissing').replace('{names}', names), [
+        { text: t('cancel'), style: 'cancel' },
+        { text: t('v3_exportAnyway'), onPress: () => void writeGstr1Json() },
+      ]);
+      return;
+    }
+    await writeGstr1Json();
+  };
+
+  const writeGstr1Json = async () => {
+    if (!business?.gstin) return;
     setExportingJson(true);
     try {
       const uri = await exportGstr1Json(
@@ -76,7 +99,7 @@ export default function ReportsScreen() {
     } finally {
       setExportingJson(false);
     }
-  }, [business, db, exportingJson, fp, t]);
+  };
 
   const menu: { route: '/reports/sales' | '/reports/gst' | '/reports/top' | '/daybook'; icon: IconName; title: string; hint: string }[] = [
     { route: '/reports/sales', icon: 'bar-chart-outline', title: t('r_salesReport'), hint: t('r_salesReportHint') },
@@ -108,6 +131,9 @@ export default function ReportsScreen() {
       if (business) {
         receivablesTotal(db, business.id).then((v) => {
           if (active) setDue(v);
+        });
+        profitEstimate(db, business.id, monthStartIso(), todayIso()).then((v) => {
+          if (active) setProfit(v);
         });
         (async () => {
           const now = new Date();
@@ -189,6 +215,21 @@ export default function ReportsScreen() {
             ) : null}
           </View>
 
+          {/* Estimated profit this month */}
+          {profit && profit.salesPaise !== 0 ? (
+            <View style={styles.card}>
+              <Text style={styles.statLabel}>{t('v3_profit')}</Text>
+              <Text style={[styles.profit, profit.profitPaise < 0 && { color: colors.danger }]}>
+                {profit.profitPaise < 0 ? '− ' : ''}
+                {formatPaise(Math.abs(profit.profitPaise))}
+              </Text>
+              <Text style={styles.exHint}>{t('v3_profitSub')}</Text>
+              {profit.noCost > 0 ? (
+                <Text style={styles.profitWarn}>{t('v3_profitNoCost').replace('{n}', String(profit.noCost))}</Text>
+              ) : null}
+            </View>
+          ) : null}
+
           {/* Reports */}
           <View style={styles.tiles}>
             {menu.map((m) => (
@@ -236,7 +277,7 @@ export default function ReportsScreen() {
               <Text style={styles.exHint} numberOfLines={2}>
                 {t('g1_exportHint')}
               </Text>
-              <Button label={t('g1_export')} variant="outline" icon="document-text-outline" onPress={onExportGstr1} loading={exporting} />
+              <Button label={`${t('g1_export')} · ${fpLabel(fp)}`} variant="outline" icon="document-text-outline" onPress={onExportGstr1} loading={exporting} />
             </View>
 
             <View style={styles.card}>
@@ -263,8 +304,6 @@ const styles = StyleSheet.create({
   group: { gap: spacing.sm },
   card: {
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.lg,
     gap: 10,
@@ -293,8 +332,6 @@ const styles = StyleSheet.create({
     width: '48.5%',
     flexGrow: 1,
     backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
     borderRadius: radius.lg,
     padding: 14,
     gap: 4,
@@ -311,7 +348,9 @@ const styles = StyleSheet.create({
   tileTitle: { fontSize: text.md, fontWeight: '500', color: colors.text },
   tileHint: { fontSize: text.xs, lineHeight: 16, color: colors.muted },
   exTitle: { fontSize: text.md, fontWeight: '500', color: colors.text },
-  exHint: { fontSize: text.xs, lineHeight: 16, color: colors.muted, marginTop: -6 },
+  exHint: { fontSize: text.xs, lineHeight: 19, color: colors.muted },
+  profit: { fontSize: text.xxl, lineHeight: 30, fontWeight: '700', color: colors.text, ...tabular },
+  profitWarn: { fontSize: text.xs, lineHeight: 19, color: '#7A3E06', backgroundColor: '#FEF3DC', padding: 10, borderRadius: radius.sm },
   monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 16 },
   monthBtn: {
     width: 36,

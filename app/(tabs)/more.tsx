@@ -102,7 +102,7 @@ export default function MoreScreen() {
     ? [stateName(business.state_code), business.gstin ? `GSTIN ${business.gstin}` : null].filter(Boolean).join(' · ')
     : '';
 
-  type Row = { icon: IconName; title: string; hint: string; path: string; yearlyOnly?: boolean };
+  type Row = { icon: IconName; title: string; hint: string; path: string; tab?: boolean; yearlyOnly?: boolean };
   const groups: { title: string; rows: Row[] }[] = [
     {
       title: t('v2_documents'),
@@ -110,6 +110,7 @@ export default function MoreScreen() {
         { icon: 'bag-handle-outline', title: t('pur_purchases'), hint: t('pur_purchasesHint'), path: '/purchases' },
         { icon: 'arrow-undo-outline', title: t('newSalesReturn'), hint: t('salesReturnHint'), path: '/returns/sales' },
         { icon: 'arrow-redo-outline', title: t('newPurchaseReturn'), hint: t('purchaseReturnHint'), path: '/purchases/return' },
+        { icon: 'pricetag-outline', title: t('v3_quotesMenu'), hint: t('v3_quotesMenuHint'), path: '/bills', tab: true },
         { icon: 'car-outline', title: t('ch_menuTitle'), hint: t('ch_menuHint'), path: '/challans' },
         { icon: 'clipboard-outline', title: t('pf_menuTitle'), hint: t('pf_menuHint'), path: '/proforma' },
         { icon: 'wallet-outline', title: t('e_expenses'), hint: t('e_expensesHint'), path: '/expenses' },
@@ -184,7 +185,11 @@ export default function MoreScreen() {
                         </View>
                       ) : undefined
                     }
-                    onPress={() => router.push(r.path as never)}
+                    onPress={() =>
+                      r.tab
+                        ? router.navigate({ pathname: '/bills', params: { kind: 'quotation', at: String(Date.now()) } })
+                        : router.push(r.path as never)
+                    }
                   />
                 </View>
               ))}

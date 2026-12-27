@@ -8,19 +8,21 @@ import { PartyWithBalance } from '../db/parties';
 import { formatPaise } from '../lib/money';
 import { colors, radius, text } from '../theme';
 import { SearchBar } from './SearchBar';
-import { IconChip } from './ui';
+import { IconChip, KeyboardSpace, Overline } from './ui';
 
 type Props = {
   visible: boolean;
   parties: PartyWithBalance[];
+  recent?: number; // how many rows at the top are "used recently"
   onClose: () => void;
   onPick: (party: PartyWithBalance | null) => void; // null = cash (sale / purchase)
   onAddNew: () => void;
   nullLabel?: string; // override for the cash row (defaults to t('cashSale'))
   nullHint?: string; // defaults to t('cashSaleHint')
+  hideNull?: boolean; // no cash row (payments always need a party)
 };
 
-export function PartyPicker({ visible, parties, onClose, onPick, onAddNew, nullLabel, nullHint }: Props) {
+export function PartyPicker({ visible, parties, recent = 0, onClose, onPick, onAddNew, nullLabel, nullHint, hideNull }: Props) {
   const { t } = useApp();
   const [query, setQuery] = useState('');
   const list = useMemo(() => {
@@ -31,6 +33,7 @@ export function PartyPicker({ visible, parties, onClose, onPick, onAddNew, nullL
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={styles.safe}>
+        <KeyboardSpace>
         <View style={styles.header}>
           <Pressable onPress={onClose} hitSlop={10}>
             <Ionicons name="close" size={26} color={colors.text} />
@@ -47,6 +50,7 @@ export function PartyPicker({ visible, parties, onClose, onPick, onAddNew, nullL
           contentContainerStyle={styles.list}
           ListHeaderComponent={
             <View style={styles.topActions}>
+              {hideNull ? null : (
               <Pressable style={styles.special} onPress={() => onPick(null)}>
                 <IconChip icon="cash-outline" bg={colors.successSoft} fg={colors.success} />
                 <View style={styles.flex}>
@@ -54,13 +58,18 @@ export function PartyPicker({ visible, parties, onClose, onPick, onAddNew, nullL
                   <Text style={styles.sub}>{nullHint ?? t('cashSaleHint')}</Text>
                 </View>
               </Pressable>
+              )}
               <Pressable style={styles.special} onPress={onAddNew}>
                 <IconChip icon="person-add-outline" />
                 <Text style={[styles.name, { color: colors.primary }]}>{t('newPartyShort')}</Text>
               </Pressable>
             </View>
           }
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
+            <>
+            {!query && recent > 0 && (index === 0 || index === recent) ? (
+              <Overline style={styles.group}>{index === 0 ? t('v3_recent') : t('v3_allNames')}</Overline>
+            ) : null}
             <Pressable style={styles.row} onPress={() => onPick(item)}>
               <View style={styles.avatar}>
                 <Text style={styles.initial}>{item.name.trim().charAt(0).toUpperCase()}</Text>
@@ -79,19 +88,22 @@ export function PartyPicker({ visible, parties, onClose, onPick, onAddNew, nullL
                 </Text>
               ) : null}
             </Pressable>
+            </>
           )}
         />
+        </KeyboardSpace>
       </SafeAreaView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  group: { marginTop: 6, marginBottom: 6 },
   safe: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, backgroundColor: colors.card },
   title: { fontSize: text.xl, fontWeight: '700', color: colors.text },
-  searchWrap: { padding: 12, backgroundColor: colors.primarySoft },
+  searchWrap: { padding: 12, backgroundColor: colors.card },
   list: { padding: 12, gap: 8, paddingBottom: 40 },
   topActions: { gap: 8, marginBottom: 6 },
   special: {

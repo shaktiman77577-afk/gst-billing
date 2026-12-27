@@ -35,5 +35,5 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  title: { flex: 1, fontSize: text.lg, fontWeight: '700', color: colors.text },
+  title: { flex: 1, fontSize: text.xl, lineHeight: 26, fontWeight: '700', color: colors.text },
 });
