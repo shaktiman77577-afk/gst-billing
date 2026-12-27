@@ -291,6 +291,37 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (tbl, row_id)
   );
   `,
+
+  // v12: purchases with GST (input tax) and payment status, GST on extra
+  // charges of a bill, and payments linked to a purchase.
+  // on_account = 0 marks purchases saved before this version: they keep out
+  // of supplier balances, so nobody's balance changes after the update.
+  `
+  ALTER TABLE purchases ADD COLUMN on_account INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN with_gst INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN is_igst INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN taxable_paise INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN cgst_paise INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN sgst_paise INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN igst_paise INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN round_off INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN round_off_paise INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchases ADD COLUMN paid_paise INTEGER NOT NULL DEFAULT 0;
+
+  ALTER TABLE purchase_items ADD COLUMN hsn TEXT;
+  ALTER TABLE purchase_items ADD COLUMN gst_rate REAL NOT NULL DEFAULT 0;
+  ALTER TABLE purchase_items ADD COLUMN rate_with_tax INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchase_items ADD COLUMN discount_type TEXT NOT NULL DEFAULT 'pct';
+  ALTER TABLE purchase_items ADD COLUMN discount_value REAL NOT NULL DEFAULT 0;
+  ALTER TABLE purchase_items ADD COLUMN taxable_paise INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE purchase_items ADD COLUMN tax_paise INTEGER NOT NULL DEFAULT 0;
+
+  ALTER TABLE payments ADD COLUMN purchase_id TEXT;
+  CREATE INDEX IF NOT EXISTS idx_payments_purchase ON payments(purchase_id, deleted_at);
+
+  ALTER TABLE invoices ADD COLUMN charges_gst_rate REAL NOT NULL DEFAULT 0;
+  ALTER TABLE invoices ADD COLUMN charges_tax_paise INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export async function migrateDb(db: SQLiteDatabase): Promise<void> {

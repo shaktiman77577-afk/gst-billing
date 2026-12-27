@@ -2,7 +2,7 @@
 import type { Business } from '../db/businesses';
 import type { LedgerEntry } from '../db/invoices';
 import type { Party } from '../db/parties';
-import { formatDate } from '../lib/dates';
+import { formatDate, todayIso } from '../lib/dates';
 import { formatPaise } from '../lib/money';
 
 function esc(s: string): string {
@@ -52,7 +52,7 @@ export function statementHtml(
 </style></head><body>
   <div class="top">
     <div><h1>${esc(business.name)}</h1>${business.gstin ? `<div class="muted">GSTIN ${esc(business.gstin)}</div>` : ''}</div>
-    <div style="text-align:right"><h2>${esc(words.title)}</h2><div class="muted">${esc(formatDate(new Date().toISOString().slice(0, 10)))}</div></div>
+    <div style="text-align:right"><h2>${esc(words.title)}</h2><div class="muted">${esc(formatDate(todayIso()))}</div></div>
   </div>
   <div style="margin-bottom:12px"><div class="b" style="font-size:13px">${esc(party.name)}</div>
     ${party.gstin ? `<div class="muted">GSTIN ${esc(party.gstin)}</div>` : ''}${party.phone ? `<div class="muted">${esc(party.phone)}</div>` : ''}</div>

@@ -111,12 +111,16 @@ export type TallyInvoiceRow = {
 };
 
 export type TallyPurchaseRow = {
+  id: string;
   kind: string;
   return_no: string | null;
   supplier_bill_no: string | null;
   purchase_date: string;
   party_name: string;
   total_paise: number;
+  cgst_paise: number;
+  sgst_paise: number;
+  igst_paise: number;
   note: string | null;
 };
 
@@ -204,7 +208,8 @@ function cashBankLedger(mode: string | null): string {
 
 /**
  * Reads every posting document in [from, to] (inclusive, YYYY-MM-DD).
- * Excludes quotations, cancelled and soft-deleted rows.
+ * Only real bills and returns post: quotations, proformas, delivery challans,
+ * cancelled and soft-deleted rows never do.
  */
 export async function fetchTallyDocs(
   db: SQLiteDatabase,
@@ -219,7 +224,7 @@ export async function fetchTallyDocs(
             ref_invoice_no, notes
      FROM invoices
      WHERE business_id = ? AND deleted_at IS NULL AND cancelled_at IS NULL
-       AND doc_type != 'quotation'
+       AND doc_type IN ('tax_invoice', 'bill_of_supply')
        AND kind IN ('invoice', 'credit_note', 'sales_return')
        AND invoice_date >= ? AND invoice_date <= ?
      ORDER BY invoice_date, created_at`,
@@ -228,8 +233,8 @@ export async function fetchTallyDocs(
     to,
   );
   const purchases = await db.getAllAsync<TallyPurchaseRow>(
-    `SELECT kind, return_no, supplier_bill_no, purchase_date, party_name,
-            total_paise, note
+    `SELECT id, kind, return_no, supplier_bill_no, purchase_date, party_name,
+            total_paise, cgst_paise, sgst_paise, igst_paise, note
      FROM purchases
      WHERE business_id = ? AND deleted_at IS NULL
        AND kind IN ('purchase', 'purchase_return')
@@ -241,10 +246,11 @@ export async function fetchTallyDocs(
   );
   const payments = await db.getAllAsync<TallyPaymentRow>(
     `SELECT p.id, p.direction, p.amount_paise, p.mode, p.paid_on, p.notes,
-            COALESCE(pt.name, i.party_name) AS party_name
+            COALESCE(pt.name, i.party_name, pu.party_name) AS party_name
      FROM payments p
      LEFT JOIN parties pt ON pt.id = p.party_id AND pt.deleted_at IS NULL
      LEFT JOIN invoices i ON i.id = p.invoice_id
+     LEFT JOIN purchases pu ON pu.id = p.purchase_id
      WHERE p.business_id = ? AND p.deleted_at IS NULL
        AND p.paid_on >= ? AND p.paid_on <= ?
      ORDER BY p.paid_on, p.created_at`,
@@ -356,15 +362,29 @@ export function buildTallyVouchers(docs: TallyDocs): TallyBuilt {
     ensure(LEDGER.purchase, 'Purchase Accounts');
     const isReturn = p.kind === 'purchase_return';
     const number = p.return_no || p.supplier_bill_no || (isReturn ? 'Purchase Return' : 'Purchase');
-    const legs = isReturn
-      ? [dr(party, p.total_paise), cr(LEDGER.purchase, p.total_paise)]
-      : [dr(LEDGER.purchase, p.total_paise), cr(party, p.total_paise)];
+    const tax: [string, number][] = [
+      [LEDGER.cgst, p.cgst_paise],
+      [LEDGER.sgst, p.sgst_paise],
+      [LEDGER.igst, p.igst_paise],
+    ];
+    const goods = p.total_paise - p.cgst_paise - p.sgst_paise - p.igst_paise;
+    const side = isReturn ? cr : dr;
+    const legs = [
+      isReturn ? dr(party, p.total_paise) : cr(party, p.total_paise),
+      side(LEDGER.purchase, goods),
+      ...tax
+        .filter(([, amt]) => amt > 0)
+        .map(([name, amt]) => {
+          ensure(name, 'Duties & Taxes');
+          return side(name, amt);
+        }),
+    ];
     const narration =
       (isReturn ? 'Purchase return ' : 'Purchase bill ') +
       (p.supplier_bill_no ? p.supplier_bill_no : p.purchase_date) +
       (p.note ? ` — ${p.note}` : '');
     push({
-      id: `pur-${number}`,
+      id: `pur-${p.id}`,
       type: isReturn ? 'Debit Note' : 'Purchase',
       number,
       date: tallyDate(p.purchase_date),

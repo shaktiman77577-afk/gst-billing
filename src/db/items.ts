@@ -48,6 +48,21 @@ export async function listItems(db: SQLiteDatabase, businessId: string): Promise
   );
 }
 
+/** Items sold most often lately (last 60 days), best sellers first. */
+export async function recentItemIds(db: SQLiteDatabase, businessId: string, limit = 8): Promise<string[]> {
+  const rows = await db.getAllAsync<{ item_id: string }>(
+    `SELECT li.item_id AS item_id FROM invoice_items li
+     JOIN invoices i ON i.id = li.invoice_id
+     JOIN items it ON it.id = li.item_id AND it.deleted_at IS NULL
+     WHERE i.business_id = ? AND i.deleted_at IS NULL AND li.deleted_at IS NULL
+       AND i.invoice_date >= date('now', '-60 days')
+     GROUP BY li.item_id ORDER BY COUNT(*) DESC, MAX(i.created_at) DESC LIMIT ?`,
+    businessId,
+    limit,
+  );
+  return rows.map((r) => r.item_id);
+}
+
 export async function getItem(db: SQLiteDatabase, id: string): Promise<Item | null> {
   return db.getFirstAsync<Item>('SELECT * FROM items WHERE id = ? AND deleted_at IS NULL', id);
 }
@@ -118,9 +133,10 @@ export async function deleteItem(db: SQLiteDatabase, id: string): Promise<void> 
   markDirty(db);
 }
 
+// Same rule as the Home alert (src/lib/alerts.ts): only products with an
+// alert level are watched, so shops that do not track stock see no warnings.
 export function isLowStock(item: Item): boolean {
   if (item.item_type === 'service') return false;
-  if (item.stock_qty <= 0) return true;
   return item.low_stock_qty !== null && item.stock_qty <= item.low_stock_qty;
 }
 

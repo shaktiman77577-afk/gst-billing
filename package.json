@@ -5,7 +5,8 @@
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
-    "android": "expo run:android"
+    "android": "expo run:android",
+    "test": "node tests/run.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "*",
@@ -43,6 +44,7 @@
   },
   "devDependencies": {
     "@types/react": "~19.2.0",
+    "esbuild": "~0.25.0",
     "typescript": "~5.9.0"
   }
 }

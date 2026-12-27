@@ -74,7 +74,7 @@ async function currentUserId(): Promise<string> {
 // Push
 // ---------------------------------------------------------------------------
 
-async function collectChanges(db: SQLiteDatabase): Promise<{ rows: PushRow[]; maxTs: string | null; tombs: number }> {
+async function collectChanges(db: SQLiteDatabase): Promise<{ rows: PushRow[]; maxTs: string | null; tombs: { tbl: string; row_id: string }[] }> {
   const since = await getMeta(db, 'sync_pushed_at');
   const rows: PushRow[] = [];
   let maxTs = since;
@@ -99,7 +99,7 @@ async function collectChanges(db: SQLiteDatabase): Promise<{ rows: PushRow[]; ma
   }
 
   // Nothing changed in the data → skip the small extras as well.
-  if (rows.length === 0) return { rows, maxTs, tombs: 0 };
+  if (rows.length === 0) return { rows, maxTs, tombs: [] };
 
   const now = new Date().toISOString();
   // Bill number counters: the server keeps the biggest next_seq.
@@ -117,11 +117,17 @@ async function collectChanges(db: SQLiteDatabase): Promise<{ rows: PushRow[]; ma
     const value = await getMeta(db, key);
     if (value !== null) rows.push({ tbl: 'app_meta', id: key, updated_at: now, deleted: false, data: { key, value } });
   }
-  return { rows, maxTs, tombs: tombs.length };
+  return { rows, maxTs, tombs };
 }
 
+// A save that is still being written while an upload reads the tables could be
+// half-seen. The "uploaded up to" mark therefore stays a little behind the
+// clock, so the next upload picks such rows up again (sending twice is safe).
+const SETTLE_MS = 3000;
+
 /** Sends every local change to the cloud. Returns the number of rows sent. */
-export async function pushChanges(db: SQLiteDatabase): Promise<number> {
+export async function pushChanges(db: SQLiteDatabase, final = false): Promise<number> {
+  const settled = new Date(Date.now() - SETTLE_MS).toISOString();
   await currentUserId();
   const deviceId = await getDeviceId();
   const { rows, maxTs, tombs } = await collectChanges(db);
@@ -143,8 +149,10 @@ export async function pushChanges(db: SQLiteDatabase): Promise<number> {
     }
   }
 
-  if (maxTs) await setMeta(db, 'sync_pushed_at', maxTs);
-  if (tombs) await db.runAsync('DELETE FROM sync_tombstones');
+  const since = await getMeta(db, 'sync_pushed_at');
+  const mark = final || !maxTs || maxTs < settled ? maxTs : settled;
+  if (mark && (!since || mark > since)) await setMeta(db, 'sync_pushed_at', mark);
+  for (const t of tombs) await db.runAsync('DELETE FROM sync_tombstones WHERE tbl = ? AND row_id = ?', t.tbl, t.row_id);
   await setMeta(db, 'sync_last_ok', new Date().toISOString());
   await setMeta(db, 'sync_last_error', null);
   return rows.length;
@@ -172,17 +180,21 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let pendingDb: SQLiteDatabase | null = null;
 let running: Promise<void> | null = null;
 
-async function runPush(db: SQLiteDatabase): Promise<void> {
+async function runPush(db: SQLiteDatabase, final = false): Promise<void> {
+  // Logout / background: wait for the running upload, then send what is left.
+  if (running && final) await running;
   if (running) {
     // A push is already going: run once more after it, to catch late changes.
     pendingDb = db;
     return;
   }
+  let ok = false;
   running = (async () => {
     try {
       // Not logged in (login screen, after logout): nothing to upload.
       if (!(await getMeta(db, 'user_id'))) return;
-      await pushChanges(db);
+      await pushChanges(db, final);
+      ok = true;
     } catch (e) {
       const code = toError(e).code;
       if (code !== 'replaced') {
@@ -198,6 +210,8 @@ async function runPush(db: SQLiteDatabase): Promise<void> {
     }
   })();
   await running;
+  // Something was saved during this upload: send it too.
+  if (ok && pendingDb && !timer) scheduleSync(pendingDb);
 }
 
 /** Upload changes ~5s after the last save. Never throws. */
@@ -225,7 +239,7 @@ export async function flushSyncNow(db?: SQLiteDatabase): Promise<void> {
     }
     const target = db ?? pendingDb;
     pendingDb = null;
-    if (target) await runPush(target);
+    if (target) await runPush(target, true);
   } catch {
     // ignore
   }

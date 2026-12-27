@@ -56,7 +56,7 @@ type DbRow = {
 const LIVE = `cancelled_at IS NULL AND deleted_at IS NULL`;
 
 const COLS = `invoice_no, invoice_date, party_name, party_gstin, party_state_code,
-  taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise`;
+  taxable_paise + CASE WHEN charges_gst_rate > 0 THEN charges_paise ELSE 0 END AS taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise`;
 
 function toRow(r: DbRow, section: Gstr1Section, negate: boolean): Gstr1Row {
   const m = negate ? -1 : 1;
@@ -77,18 +77,29 @@ function toRow(r: DbRow, section: Gstr1Section, negate: boolean): Gstr1Row {
 
 // Returns B2B rows first (oldest first), then B2C (oldest first), then
 // CDNR rows (oldest first).
-export async function fetchGstr1Rows(db: SQLiteDatabase, businessId: string): Promise<Gstr1Row[]> {
+export async function fetchGstr1Rows(
+  db: SQLiteDatabase,
+  businessId: string,
+  from: string,
+  to: string,
+): Promise<Gstr1Row[]> {
   const invoices = await db.getAllAsync<DbRow>(
     `SELECT ${COLS} FROM invoices
      WHERE business_id = ? AND kind = 'invoice' AND doc_type = 'tax_invoice' AND ${LIVE}
+       AND invoice_date >= ? AND invoice_date <= ?
      ORDER BY invoice_date ASC, invoice_no ASC`,
     businessId,
+    from,
+    to,
   );
   const creditNotes = await db.getAllAsync<DbRow>(
     `SELECT ${COLS} FROM invoices
-     WHERE business_id = ? AND kind IN ('credit_note', 'sales_return') AND ${LIVE}
+     WHERE business_id = ? AND kind IN ('credit_note', 'sales_return') AND doc_type = 'tax_invoice' AND ${LIVE}
+       AND invoice_date >= ? AND invoice_date <= ?
      ORDER BY invoice_date ASC, invoice_no ASC`,
     businessId,
+    from,
+    to,
   );
   const b2b: Gstr1Row[] = [];
   const b2c: Gstr1Row[] = [];
@@ -148,12 +159,9 @@ export function buildGstr1Csv(rows: Gstr1Row[]): string {
   return lines.join('\r\n') + '\r\n';
 }
 
-function csvFileName(businessName: string): string {
+function csvFileName(businessName: string, from: string, to: string): string {
   const safe = (businessName || 'gstr1').replace(/[^A-Za-z0-9-]+/g, '-').slice(0, 40);
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  return `GSTR1-${safe}-${stamp}.csv`;
+  return `GSTR1-${safe}-${from}-to-${to}.csv`;
 }
 
 // Builds the CSV, writes it to the app cache dir (same File/Paths pattern as
@@ -163,11 +171,13 @@ export async function exportGstr1Csv(
   db: SQLiteDatabase,
   businessId: string,
   businessName: string,
+  from: string,
+  to: string,
 ): Promise<string | null> {
-  const rows = await fetchGstr1Rows(db, businessId);
+  const rows = await fetchGstr1Rows(db, businessId, from, to);
   if (rows.length === 0) return null;
   const csv = buildGstr1Csv(rows);
-  const name = csvFileName(businessName);
+  const name = csvFileName(businessName, from, to);
   const file = new File(Paths.cache, name);
   if (file.exists) file.delete();
   file.write(csv); // string defaults to UTF-8

@@ -148,6 +148,15 @@ export function buildDoc(
     g.tax += l.tax_paise;
     map.set(key, g);
   }
+  // GST on freight / packing goes under the first item's HSN at its own rate.
+  if (inv.charges_gst_rate > 0) {
+    const h = lines[0]?.hsn ?? '';
+    const key = `${h}|${inv.charges_gst_rate}`;
+    const g = map.get(key) ?? { hsn: h || '-', rate: inv.charges_gst_rate, taxable: 0, tax: 0 };
+    g.taxable += inv.charges_paise;
+    g.tax += inv.charges_tax_paise;
+    map.set(key, g);
+  }
   const hsn: HsnRow[] = [...map.values()].map((g) => {
     const c = isIgst ? 0 : Math.round(g.tax / 2);
     return {
@@ -164,6 +173,8 @@ export function buildDoc(
   // Tax rows by rate (for the totals block).
   const byRate = new Map<number, number>();
   for (const l of lines) if (l.gst_rate > 0) byRate.set(l.gst_rate, (byRate.get(l.gst_rate) ?? 0) + l.tax_paise);
+  if (inv.charges_gst_rate > 0)
+    byRate.set(inv.charges_gst_rate, (byRate.get(inv.charges_gst_rate) ?? 0) + inv.charges_tax_paise);
   const taxLines: { label: string; amount: string }[] = [];
   [...byRate.entries()]
     .sort((a, b) => a[0] - b[0])
@@ -262,7 +273,7 @@ export function buildDoc(
       sgstRaw: inv.sgst_paise,
       igstRaw: inv.igst_paise,
       taxTotal: formatPaise(inv.cgst_paise + inv.sgst_paise + inv.igst_paise),
-      chargesLabel: esc(inv.charges_label || 'Other Charges'),
+      chargesLabel: `${esc(inv.charges_label || 'Other Charges')}${inv.charges_gst_rate > 0 ? ' (+ GST)' : ''}`,
       charges: formatPaise(inv.charges_paise),
       chargesRaw: inv.charges_paise,
       roundOff: `${inv.round_off_paise < 0 ? '- ' : ''}${formatPaise(Math.abs(inv.round_off_paise))}`,

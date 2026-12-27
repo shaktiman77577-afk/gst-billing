@@ -36,7 +36,8 @@ export type PartyInput = {
 
 export type PartyWithBalance = Party & { balance_paise: number };
 
-// Balance = opening + bills − returns (credit notes + sales returns) − money received + money paid out.
+// Balance = opening + bills − returns (credit notes + sales returns) − purchases + purchase returns
+//           − money received + money paid out.
 // Positive = you will collect, negative = you will pay.
 export const BALANCE_SQL = `
   p.opening_balance_paise
@@ -44,6 +45,9 @@ export const BALANCE_SQL = `
               FROM invoices i
               WHERE i.party_id = p.id AND i.deleted_at IS NULL AND i.cancelled_at IS NULL
                 AND i.doc_type NOT IN ('quotation', 'delivery_challan', 'proforma')), 0)
+  - COALESCE((SELECT SUM(CASE WHEN pu.kind = 'purchase_return' THEN -pu.total_paise ELSE pu.total_paise END)
+              FROM purchases pu
+              WHERE pu.party_id = p.id AND pu.deleted_at IS NULL AND pu.on_account = 1), 0)
   - COALESCE((SELECT SUM(CASE WHEN pay.direction = 'out' THEN -pay.amount_paise ELSE pay.amount_paise END)
               FROM payments pay
               WHERE pay.party_id = p.id AND pay.deleted_at IS NULL), 0)`;
@@ -56,6 +60,18 @@ export async function listParties(db: SQLiteDatabase, businessId: string): Promi
      ORDER BY p.name COLLATE NOCASE`,
     businessId,
   );
+}
+
+/** Parties billed most recently, newest first. */
+export async function recentPartyIds(db: SQLiteDatabase, businessId: string, limit = 5): Promise<string[]> {
+  const rows = await db.getAllAsync<{ party_id: string }>(
+    `SELECT i.party_id AS party_id FROM invoices i JOIN parties p ON p.id = i.party_id AND p.deleted_at IS NULL
+     WHERE i.business_id = ? AND i.deleted_at IS NULL
+     GROUP BY i.party_id ORDER BY MAX(i.created_at) DESC LIMIT ?`,
+    businessId,
+    limit,
+  );
+  return rows.map((r) => r.party_id);
 }
 
 export async function getParty(db: SQLiteDatabase, id: string): Promise<Party | null> {
