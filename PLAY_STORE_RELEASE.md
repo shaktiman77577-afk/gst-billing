@@ -15,7 +15,7 @@
 5. Run page se artifact **delete** kar do.
 
 ## C. AAB banana
-GitHub → Actions → **Release AAB (Play Store)** → Run workflow (ya `v1.1.0` jaisa tag push).
+GitHub → Actions → **Release AAB (Play Store)** → Run workflow (ya `release` branch par push).
 Files repo ke **Releases** page par milti hain: `.aab` Play Console ke liye, `-test.apk` apne phone ke liye.
 
 ## D. Google login (bahut zaroori)

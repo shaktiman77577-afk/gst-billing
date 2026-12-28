@@ -4,11 +4,11 @@ name: Release AAB (Play Store)
 # of the same code for testing on your own phone. Both go to the repo's
 # Releases page (not to Actions artifacts: their storage limit is full).
 #
-# Starts when a version tag (v1.1.0) is pushed, or with "Run workflow".
+# Starts when the "release" branch is pushed, or with "Run workflow".
 # Needs the 4 secrets from "Generate upload keystore".
 on:
   push:
-    tags: ['v*']
+    branches: [release]
   workflow_dispatch:
 
 concurrency:
