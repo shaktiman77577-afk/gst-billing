@@ -19,6 +19,9 @@ export type DocLine = {
   taxable: string;
   gstRate: string;
   tax: string;
+  cgst: string;
+  sgst: string;
+  rateInclGst: boolean; // the rate was typed with GST inside it
   amount: string;
 };
 
@@ -63,6 +66,7 @@ export type Doc = {
   };
   lines: DocLine[];
   totalQty: string;
+  itemTotals: { cgst: string; sgst: string; igst: string; amount: string }; // items only, without freight and round-off
   hsn: HsnRow[];
   totals: {
     taxable: string;
@@ -187,6 +191,18 @@ export function buildDoc(
       }
     });
 
+  // CGST of each item. Halves are rounded on the running total of a rate, so the
+  // column always adds up to the CGST printed below it, to the paisa.
+  const running = new Map<number, number>();
+  const lineCgst = lines.map((l) => {
+    if (isIgst) return 0;
+    const before = running.get(l.gst_rate) ?? 0;
+    running.set(l.gst_rate, before + l.tax_paise);
+    return Math.round((before + l.tax_paise) / 2) - Math.round(before / 2);
+  });
+  const add = (list: number[]) => list.reduce((a, b) => a + b, 0);
+  const lineTax = add(lines.map((l) => l.tax_paise));
+
   const isCreditNote = isReturnKind(inv.kind);
   const isSalesReturn = inv.kind === 'sales_return';
   const cancelled = !!inv.cancelled_at;
@@ -258,9 +274,18 @@ export function buildDoc(
       taxable: formatPaise(l.taxable_paise, false),
       gstRate: pct(l.gst_rate),
       tax: formatPaise(l.tax_paise, false),
+      cgst: formatPaise(lineCgst[i], false),
+      sgst: formatPaise(l.tax_paise - lineCgst[i], false),
+      rateInclGst: applyGst && l.rate_with_tax === 1,
       amount: formatPaise(l.amount_paise, false),
     })),
     totalQty: formatQty(totalQty),
+    itemTotals: {
+      cgst: formatPaise(add(lineCgst), false),
+      sgst: formatPaise(isIgst ? 0 : lineTax - add(lineCgst), false),
+      igst: formatPaise(isIgst ? lineTax : 0, false),
+      amount: formatPaise(add(lines.map((l) => l.amount_paise)), false),
+    },
     hsn,
     totals: {
       taxable: formatPaise(inv.taxable_paise),

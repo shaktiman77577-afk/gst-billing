@@ -18,7 +18,7 @@ import * as G from '../src/lib/gstr1json';
 import * as Rp from '../src/lib/reports';
 import { searchEverything } from '../src/db/search';
 import { buildDoc } from '../src/pdf/data';
-import { renderInvoiceHtml } from '../src/pdf/templates';
+import { renderInvoiceHtml, TEMPLATES } from '../src/pdf/templates';
 import { buildTallyVouchers, fetchTallyDocs } from '../src/lib/tally';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -451,4 +451,27 @@ test('grid bill gives HSN and tax enough room, and shrinks text only for very lo
   const huge = layout(100000);
   assert.ok(huge.font < 11 && huge.font >= 8);
   assert.ok(huge.widths[1] >= 20, 'item name keeps its room');
+});
+
+test('every bill design prints, and CGST per item adds up to the bill to the paisa', async () => {
+  const s = await setup();
+  const id = await bill(s, s.party, 1);
+  const { invoice, lines } = (await I.getInvoice(s.db, id))!;
+  const biz = (await s.db.getFirstAsync('SELECT * FROM businesses WHERE id = ?', s.biz)) as never;
+  // Odd paise on purpose: halving each line alone would drift.
+  const odd = [101, 333, 77, 5].map((tax, i) => ({ ...lines[0], id: `x${i}`, tax_paise: tax }));
+  const doc = buildDoc(biz, invoice, odd, { isPro: true });
+  const paise = (x: string) => Math.round(Number(x.replace(/,/g, '')) * 100);
+  const cgst = doc.lines.reduce((n, l) => n + paise(l.cgst), 0);
+  const sgst = doc.lines.reduce((n, l) => n + paise(l.sgst), 0);
+  assert.equal(cgst, Math.round(516 / 2));
+  assert.equal(cgst + sgst, 516);
+  assert.equal(paise(doc.itemTotals.cgst), cgst);
+  for (const t of TEMPLATES) {
+    const html = renderInvoiceHtml(doc, t.id);
+    assert.ok(!/undefined|NaN/.test(html), t.id);
+    assert.ok(html.includes('class="page sheet"'), t.id);
+    const many = Array.from({ length: 30 }, (_, i) => ({ ...lines[0], id: `m${i}` }));
+    assert.ok(renderInvoiceHtml(buildDoc(biz, invoice, many, { isPro: true }), t.id).includes('sheet long"'), t.id);
+  }
 });
