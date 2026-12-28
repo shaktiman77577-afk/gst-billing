@@ -212,7 +212,7 @@ function hsnTable(d: Doc, border: string) {
     )
     .join('');
   return `<table class="hsn" style="margin-top:8px"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>
-  <style>.hsn th,.hsn td{border:1px solid ${border};padding:4px 6px;font-size:10px}.hsn th{background:${d.tint}}</style>`;
+  <style>.hsn th,.hsn td{border:1px solid ${border};padding:4px 6px;font-size:10px}.hsn td{white-space:nowrap}.hsn th{background:${d.tint}}</style>`;
 }
 
 // ---------- 1. Simple ----------
@@ -376,7 +376,9 @@ function gridCss(d: Doc) {
     .grid td, .grid th { border: 1px solid #111; padding: 4px 6px; }
     .grid th { background: ${d.tint}; font-size: 9.5px; text-transform: uppercase; }
     .items td { border-top: none; border-bottom: none; }
-    .items td { overflow-wrap: anywhere; }
+    /* Numbers stay on one line (fitColumns makes room); only the item name wraps. */
+    .items td, .items th { white-space: nowrap; }
+    .items td:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
     .items tr.tot td { border-top: 1px solid #111; background: ${d.tint}; font-weight: 700; }
     .head-title { color: ${d.color}; }
     .kv td { border: none !important; padding: 1px 8px 1px 0 !important; } .terms { margin: 2px 0 0 16px; padding: 0; }
@@ -420,16 +422,79 @@ function gridBottom(d: Doc, leftExtra = '') {
     <tr><td class="small muted" style="width:50%">${leftExtra}</td><td>${signBlock(d)}</td></tr></table>`;
 }
 
+type Columns = { widths: number[]; fontSize: number };
+
+// Rough printed width of a text in em. A little generous on purpose: phones
+// print with their own font, and some are clearly wider than Roboto.
+function textEm(s: string, bold = false): number {
+  let em = 0;
+  for (const ch of s) em += /[.,:;'| ]/.test(ch) ? 0.36 : /[%MW@]/.test(ch) ? 1 : /[A-Z]/.test(ch) ? 0.76 : 0.7;
+  return em * (bold ? 1.06 : 1);
+}
+
+/**
+ * Column widths (in %) so that the longest number of every column fits on one
+ * line; the item name (second column) gets the rest. For very long amounts the
+ * text gets a bit smaller instead of breaking a number in two.
+ */
+function fitColumns(cols: { head: string; cells: string[]; total?: string[] }[]): Columns {
+  const PAGE = 718; // printable width of A4 with 10 mm margins, in CSS px
+  const CELL = 14; // padding + border
+  const NAME_MIN = 0.26;
+  let fontSize = 11;
+  for (;;) {
+    const px = cols.map((c, i) =>
+      i === 1
+        ? 0
+        : CELL +
+          Math.max(
+            textEm(c.head.toUpperCase(), true) * 9.5,
+            ...c.cells.map((x) => textEm(x) * fontSize),
+            ...(c.total ?? []).map((x) => textEm(x, true) * fontSize),
+          ),
+    );
+    const used = px.reduce((a, b) => a + b, 0) / PAGE;
+    if (used <= 1 - NAME_MIN || fontSize <= 8) {
+      const scale = Math.min(1, (1 - NAME_MIN) / used);
+      const widths = px.map((w) => (w / PAGE) * scale * 100);
+      widths[1] = 100 - widths.reduce((a, b) => a + b, 0);
+      return { widths: widths.map((w) => Math.round(w * 100) / 100), fontSize };
+    }
+    fontSize -= 0.5;
+  }
+}
+
 // Items table in three parts sharing the same column widths:
 // rows | empty space that stretches to fill the page | totals.
-function stretchTable(widths: number[], head: string, rows: string, tail: string) {
+function stretchTable({ widths, fontSize }: Columns, head: string, rows: string, tail: string) {
   const cols = `<colgroup>${widths.map((w) => `<col style="width:${w}%"/>`).join('')}</colgroup>`;
   const empty = `<tr>${widths.map(() => '<td></td>').join('')}</tr>`;
-  return `<div class="grow">
+  return `<div class="grow" style="font-size:${fontSize}px">
     <table class="grid items" style="border-top:none;border-bottom:none">${cols}<thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>
     <table class="grid items fillt" style="border-top:none;border-bottom:none">${cols}<tbody>${empty}</tbody></table>
     <table class="grid items" style="border-top:none">${cols}<tbody>${tail}</tbody></table>
   </div>`;
+}
+
+// Columns both grid designs share: S.No, Items, HSN, Qty, Rate, Disc.
+function gridColumns(d: Doc) {
+  return [
+    { head: 'S.No.', cells: d.lines.map((l) => String(l.sno)) },
+    { head: 'Items', cells: [] },
+    ...(d.applyGst ? [{ head: 'HSN', cells: d.lines.map((l) => l.hsn) }] : []),
+    { head: 'Qty.', cells: d.lines.map((l) => l.qty), total: [String(d.totalQty)] },
+    { head: 'Rate', cells: d.lines.map((l) => l.rate) },
+    {
+      head: 'Disc.',
+      cells: d.lines.flatMap((l) => [l.discount, l.discountPct ? `(${l.discountPct})` : '']),
+      total: [d.totals.discountRaw ? d.totals.discount : ''],
+    },
+  ];
+}
+
+function amountColumn(d: Doc, cells: string[]) {
+  const t = d.totals;
+  return { head: 'Amount', cells: [...cells, t.charges, t.roundOff], total: [t.total, t.received] };
 }
 
 function discCell(l: Doc['lines'][number]) {
@@ -439,8 +504,17 @@ function discCell(l: Doc['lines'][number]) {
 // ---------- 4. Advance GST (full grid) ----------
 function advance(d: Doc): string {
   const g = d.applyGst;
-  const widths = g ? [6, 27, 9, 9, 9, 9, 10, 7, 14] : [7, 43, 12, 12, 12, 14];
-  const n = widths.length;
+  const cols = fitColumns([
+    ...gridColumns(d),
+    ...(g
+      ? [
+          { head: 'Tax', cells: d.lines.map((l) => l.tax), total: [d.totals.taxTotal] },
+          { head: 'GST %', cells: d.lines.map((l) => l.gstRate) },
+        ]
+      : []),
+    amountColumn(d, d.lines.map((l) => l.amount)),
+  ]);
+  const n = cols.widths.length;
   const head = `<th>S.No.</th><th>Items</th>${g ? '<th>HSN</th>' : ''}<th>Qty.</th><th>Rate</th><th>Disc.</th>${
     g ? '<th>Tax</th><th>GST %</th>' : ''
   }<th>Amount</th>`;
@@ -468,7 +542,7 @@ function advance(d: Doc): string {
         : ''
     }`;
   const body = `${gridHeader(d)}
-  ${stretchTable(widths, head, rows, tail)}
+  ${stretchTable(cols, head, rows, tail)}
   ${hsnTable(d, '#111')}
   <table class="grid" style="margin-top:8px"><tr><td><span class="b">Total Amount (in words):</span> ${d.totals.words}</td>
     ${
@@ -483,8 +557,8 @@ function advance(d: Doc): string {
 // ---------- 5. Advance GST (Tally style: taxes as rows in the item table) ----------
 function tally(d: Doc): string {
   const g = d.applyGst;
-  const widths = g ? [6, 36, 11, 11, 11, 11, 14] : [7, 43, 12, 12, 12, 14];
-  const n = widths.length;
+  const cols = fitColumns([...gridColumns(d), amountColumn(d, [...d.lines.map((l) => l.taxable), ...d.taxLines.map((x) => x.amount)])]);
+  const n = cols.widths.length;
   const head = `<th>S.No.</th><th>Items</th>${g ? '<th>HSN</th>' : ''}<th>Qty.</th><th>Rate</th><th>Disc.</th><th>Amount</th>`;
   const rows = d.lines
     .map(
@@ -501,7 +575,7 @@ function tally(d: Doc): string {
     <tr class="tot"><td></td><td class="r">TOTAL</td>${g ? '<td></td>' : ''}<td class="r">${d.totalQty}</td><td></td>
       <td class="r">${d.totals.discountRaw ? d.totals.discount : ''}</td><td class="r">${d.totals.total}</td></tr>`;
   const body = `${gridHeader(d)}
-  ${stretchTable(widths, head, rows, tail)}
+  ${stretchTable(cols, head, rows, tail)}
   ${hsnTable(d, '#111')}
   <table class="grid" style="margin-top:8px"><tr><td><span class="b">Total Amount (in words):</span> ${d.totals.words}</td>
     ${
