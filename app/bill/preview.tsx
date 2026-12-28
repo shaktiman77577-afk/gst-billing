@@ -21,8 +21,7 @@ export default function BillPreviewScreen() {
   const db = useSQLiteContext();
   const { t } = useApp();
   const business = useBusiness();
-  const mem = useMembership();
-  const isPro = mem.status === 'pro';
+  const { isPro } = useMembership();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [data, setData] = useState<{ invoice: Invoice; lines: InvoiceLine[] } | null>(null);
   const { busy, run } = useBillActions(business, data);

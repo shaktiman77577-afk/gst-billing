@@ -16,6 +16,7 @@ import { cancelInvoice, getInvoice, Invoice, InvoiceLine, isLiveInvoice } from '
 import { convertProformaToBill } from '../../src/db/proformas';
 import { useBillActions } from '../../src/hooks/useBillActions';
 import { useBusiness } from '../../src/hooks/useBusiness';
+import { useMembership } from '../../src/hooks/useMembership';
 import { formatDate } from '../../src/lib/dates';
 import { amountInWords } from '../../src/lib/gst';
 import { formatPaise } from '../../src/lib/money';
@@ -31,6 +32,7 @@ export default function ProformaDetailScreen() {
   const [data, setData] = useState<Data | null>(null);
   const [converted, setConverted] = useState(false);
   const [converting, setConverting] = useState(false);
+  const { allowNewBill } = useMembership();
   const { busy, run } = useBillActions(business, data);
 
   const load = useCallback(async () => {
@@ -56,7 +58,7 @@ export default function ProformaDetailScreen() {
   const hasTax = inv.cgst_paise + inv.sgst_paise + inv.igst_paise > 0;
 
   const onConvert = async () => {
-    if (!business || !businessId) return;
+    if (!business || !businessId || !(await allowNewBill())) return;
     setConverting(true);
     try {
       const billId = await convertProformaToBill(db, {

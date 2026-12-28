@@ -1,210 +1,76 @@
-// Membership entitlement for the UI: pro / trial / free / unknown.
+// The account's plan for the screens: what is unlocked and how many free bills are left.
+// The rules are in lib/plans.ts, the data in lib/membership.ts.
 //
-// - Stale-while-revalidate: the cached membership is shown first, then the
-//   network result updates it.
-// - Fail-open: while the status is 'unknown' (loading, offline with no
-//   cache, logged out) bills can always be created. A cached membership is
-//   only downgraded when the network positively reports no active
-//   membership (a fresh cache contradicting a null is treated as an
-//   offline blip, not as an expiry).
-// - Logged-out users are 'unknown' -> never blocked; the Membership screen
-//   prompts them to log in.
+// While the plan is unknown (first start without internet) nothing is locked.
+import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { AppAlert } from '../components/AppDialog';
 import { useApp } from '../context/AppContext';
-import {
-  MembershipRow,
-  computeEntitlement,
-  countBillsThisMonth,
-  fetchMembership,
-  isYearlyPlan,
-  readMembershipCache,
-  writeMembershipCache,
-} from '../lib/membership';
-import { CACHE_TTL_MS, FREE_BILLS_PER_MONTH, TRIAL_DAYS } from '../lib/membershipConfig';
-import { MONETIZATION_ENABLED } from '../lib/features';
-import { getAppConfig } from '../lib/appConfig';
-import { supabase } from '../lib/supabase';
+import { getPlanState, loadPlan, subscribePlan } from '../lib/membership';
+import { canCreateBill, countBillsMade, hasYearly, monthStartISO, planStatus } from '../lib/plans';
 
-export type MembershipState = {
-  status: 'pro' | 'trial' | 'free' | 'unknown';
-  loading: boolean;
-  membership: MembershipRow | null;
-  planId: string | null;
-  /** Active Pro membership on the Yearly plan (trial / monthly / free → false). */
-  isYearly: boolean;
-  expiresAt: string | null;
-  trialDaysLeft: number;
-  billsUsed: number;
-  billsLimit: number;
-  canCreateBill: boolean;
-  refresh: () => Promise<void>;
-};
-
-/** Local calendar month as 'YYYY-MM' (no date-fns needed). */
-function localYYYYMM(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
-/**
- * Trial start = the later of account creation and the paid-launch date
- * (app_config.paid_launch_at). Users who joined while everything was free
- * get the full trial from the day paid plans start, not from their signup.
- */
-export function trialStartFor(userCreatedAtISO: string | null, paidLaunchAtISO: string | null): string | null {
-  if (!userCreatedAtISO) return paidLaunchAtISO;
-  if (!paidLaunchAtISO) return userCreatedAtISO;
-  return new Date(userCreatedAtISO).getTime() >= new Date(paidLaunchAtISO).getTime() ? userCreatedAtISO : paidLaunchAtISO;
-}
-
-function trialDaysLeftFor(userCreatedAtISO: string | null, nowMs: number): number {
-  if (!userCreatedAtISO) return 0;
-  const created = new Date(userCreatedAtISO).getTime();
-  if (Number.isNaN(created)) return 0;
-  const left = Math.ceil((created + TRIAL_DAYS * 86400000 - nowMs) / 86400000);
-  return left > 0 ? left : 0;
-}
-
-export function useMembership(): MembershipState {
+export function useMembership() {
   const db = useSQLiteContext();
-  const { businessId } = useApp();
-
-  const [status, setStatus] = useState<MembershipState['status']>('unknown');
-  const [loading, setLoading] = useState(true);
-  const [membership, setMembership] = useState<MembershipRow | null>(null);
+  const { userId, t } = useApp();
+  const { config, member, userId: loadedFor } = useSyncExternalStore(subscribePlan, getPlanState);
   const [billsUsed, setBillsUsed] = useState(0);
-  const [trialDaysLeft, setTrialDaysLeft] = useState(0);
+  const [loading, setLoading] = useState(true);
 
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const now = Date.now();
+  const mine = loadedFor === userId ? member : null;
+  const status = planStatus(config, mine, now);
 
-  const load = useCallback(async () => {
-    const applyState = (
-      m: MembershipRow | null,
-      userCreatedAtISO: string | null,
-      atMs: number,
-    ) => {
-      if (!mounted.current) return;
-      const ent = computeEntitlement(m, userCreatedAtISO, atMs);
-      setMembership(m);
-      setStatus(ent);
-      setTrialDaysLeft(ent === 'trial' ? trialDaysLeftFor(userCreatedAtISO, atMs) : 0);
-    };
-
+  const count = useCallback(async () => {
     try {
-      const { data } = await supabase.auth.getUser();
-      const user = data.user ?? null;
-      // Logged out -> 'unknown', fail-open. Login is prompted on the
-      // Membership screen; never block billing here.
-      if (!user) {
-        if (!mounted.current) return;
-        setStatus('unknown');
-        setMembership(null);
-        setTrialDaysLeft(0);
-        setBillsUsed(0);
-        return;
-      }
-      // Trial counts from the paid-launch date for users who joined earlier.
-      const cfg = await getAppConfig();
-      const userCreatedAt = trialStartFor(user.created_at ?? null, cfg.paid_launch_at);
-
-      // 1) Stale-while-revalidate: show the cache first.
-      let cached: { m: MembershipRow | null; at: number } | null = null;
-      try {
-        cached = await readMembershipCache();
-      } catch {
-        cached = null;
-      }
-      if (cached) applyState(cached.m, userCreatedAt, Date.now());
-
-      // 2) Local bill count for this month (works fully offline).
-      if (businessId) {
-        try {
-          const used = await countBillsThisMonth(db, businessId, localYYYYMM(new Date()));
-          if (mounted.current) setBillsUsed(used);
-        } catch {
-          // keep previous count; never fail the whole load
-        }
-      } else if (mounted.current) {
-        setBillsUsed(0);
-      }
-
-      // 3) Network revalidation. fetchMembership never throws: null means
-      //    "no active row" OR "offline" — a fresh cache contradicting a
-      //    null is treated as an offline blip (fail-open), not an expiry.
-      const m = await fetchMembership();
-      const nowMs = Date.now();
-      const cacheFresh = !!cached && nowMs - cached.at < CACHE_TTL_MS;
-      if (m) {
-        await writeMembershipCache(m);
-        applyState(m, userCreatedAt, nowMs);
-      } else if (!cached || !cacheFresh) {
-        await writeMembershipCache(null);
-        applyState(null, userCreatedAt, nowMs);
-      }
-      // else: ambiguous null with a fresh cache -> keep showing the cache.
+      const n = await countBillsMade(db, monthStartISO(new Date()));
+      setBillsUsed(n);
+      return n;
     } catch {
-      // getUser itself failed -> stay fail-open 'unknown'.
-      if (!mounted.current) return;
-      setStatus('unknown');
+      return 0; // counting must never stop someone from billing
     }
-  }, [db, businessId]);
+  }, [db]);
 
   useEffect(() => {
-    if (!MONETIZATION_ENABLED) return; // launch release: no membership lookups
-    setLoading(true);
-    load()
-      .catch(() => {})
-      .finally(() => {
-        if (mounted.current) setLoading(false);
-      });
-  }, [load]);
+    let alive = true;
+    void count().then(() => {
+      if (alive) setLoading(false);
+    });
+    void loadPlan(userId);
+    return () => {
+      alive = false;
+    };
+  }, [count, userId]);
 
   const refresh = useCallback(async () => {
-    if (mounted.current) setLoading(true);
-    try {
-      await load();
-    } finally {
-      if (mounted.current) setLoading(false);
-    }
-  }, [load]);
+    await Promise.all([loadPlan(userId, true), count()]);
+  }, [count, userId]);
 
-  // Fail-open: only a positively-known free tier at/over the limit blocks.
-  const canCreateBill = status !== 'free' || billsUsed < FREE_BILLS_PER_MONTH;
-
-  // Launch release: everything is free and unlocked for everyone.
-  if (!MONETIZATION_ENABLED) {
-    return {
-      status: 'pro',
-      loading: false,
-      membership: null,
-      planId: null,
-      isYearly: true,
-      expiresAt: null,
-      trialDaysLeft: 0,
-      billsUsed,
-      billsLimit: FREE_BILLS_PER_MONTH,
-      canCreateBill: true,
-      refresh,
-    };
-  }
+  /** For "make a bill" buttons outside the bill form. Shows the message itself when the limit is reached. */
+  const allowNewBill = async (): Promise<boolean> => {
+    if (canCreateBill(config, status, await count())) return true;
+    AppAlert.alert(t('mem_pwTitle').replace('{limit}', String(config.free_bills_per_month)), t('mem_pwBody'), [
+      { text: t('mem_pwLater'), style: 'cancel' },
+      { text: t('mem_pwUpgrade'), onPress: () => router.push('/settings/membership') },
+    ]);
+    return false;
+  };
 
   return {
+    /** Payments are switched on: show plans and locks. */
+    paymentsOn: config.payments_enabled,
+    config,
     status,
-    loading,
-    membership,
-    planId: membership?.plan_id ?? null,
-    isYearly: status === 'pro' && isYearlyPlan(membership?.plan_id),
-    expiresAt: membership?.expires_at ?? null,
-    trialDaysLeft,
+    /** Premium designs and bills without our footer. */
+    isPro: status !== 'free',
+    /** Restoring deleted bills. */
+    isYearly: hasYearly(config, mine, now),
+    member: mine,
     billsUsed,
-    billsLimit: FREE_BILLS_PER_MONTH,
-    canCreateBill,
+    billsLimit: config.free_bills_per_month,
+    canCreateBill: canCreateBill(config, status, billsUsed),
+    loading,
     refresh,
+    allowNewBill,
   };
 }

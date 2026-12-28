@@ -3,7 +3,6 @@
 ## A. Supabase (ek baar)
 1. SQL Editor → `supabase/app_config.sql` chalao (force update settings).
 2. Edge Functions → New function **delete-account** → `supabase/functions/delete-account/index.ts` paste → Deploy.
-3. (Optional) `verify-payment` ka naya version deploy (v1.1.0 ke liye zaroori).
 
 ## B. Upload key (sirf EK baar)
 1. GitHub → Actions → **Generate upload keystore (run ONCE)** → Run workflow.
@@ -16,7 +15,8 @@
 5. Run page se artifact **delete** kar do.
 
 ## C. AAB banana
-GitHub → Actions → **Release AAB (Play Store)** → Run workflow → `gst-billing-aab` download.
+GitHub → Actions → **Release AAB (Play Store)** → Run workflow (ya `v1.1.0` jaisa tag push).
+Files repo ke **Releases** page par milti hain: `.aab` Play Console ke liye, `-test.apk` apne phone ke liye.
 
 ## D. Google login (bahut zaroori)
 Firebase Console → Project settings → Android app `com.gstbilling.invoicemaker` → **Add fingerprint**:
@@ -43,3 +43,9 @@ Supabase → Table Editor → `app_config` (row id 1):
 - `min_version_code` = naya versionCode → purane app **band** ("Please update").
 - ⚠️ `min_version_code` sirf tab badhao jab naya version Play Store pe **live** ho jaye.
 - versionCode: v1.0.0 = **100**, v1.1.0 = **110**.
+
+## G. Plans aur payment (v1.1.0)
+- On/Off: selectionlab.in admin → **App Content** → **GST Billing App**. App update nahi chahiye.
+- Server: `selection-lab-api` → `routers/gst_app.py` (price, free bill limit, support number wahin hain).
+- Razorpay account Selection Lab wala hi hai. `supabase/membership.sql`, `create-order` aur `verify-payment`
+  purana tareeka tha, ab use nahi hote.

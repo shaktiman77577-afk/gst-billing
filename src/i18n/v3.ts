@@ -139,6 +139,21 @@ const table = {
   v3_purchaseReturnEntry: ['Purchase return', 'Purchase return'],
   v3_quotesMenu: ['Quotations', 'Quotation'],
   v3_quotesMenuHint: ['Price quotes you gave customers', 'Customer ko diye rate'],
+  v3_support: ['WhatsApp support', 'WhatsApp support'],
+  v3_supportHint: ['Chat with us about any problem', 'Koi bhi dikkat ho to humse chat karein'],
+  v3_supportFail: ['WhatsApp could not be opened. Message us on +91 84484 93637.', 'WhatsApp nahi khula. +91 84484 93637 par message karein.'],
+  v3_months: ['{n} months', '{n} mahine'],
+  v3_savePct: ['Save {p}%', '{p}% bachat'],
+  v3_buyPlan: ['Buy plan', 'Plan lein'],
+  v3_extendPlan: ['Extend plan', 'Plan badhayein'],
+  v3_extendNote: ['Days are added after your current plan ends.', 'Naye din abhi wale plan ke baad jud jayenge.'],
+  v3_oneTime: ['One payment. It does not renew by itself.', 'Ek baar ka payment. Apne aap dobara nahi katega.'],
+  v3_payConfirmingTitle: ['Payment received', 'Payment mil gaya'],
+  v3_payConfirming: [
+    'Your plan will turn on by itself in a few minutes. Please do not pay again. If it is not on in 30 minutes, message us on WhatsApp.',
+    'Plan kuch minute me apne aap chalu ho jayega. Dobara payment mat karein. 30 minute me chalu na ho to WhatsApp par batayein.',
+  ],
+  v3_paidUntil: ['until {date}', '{date} tak'],
 } as const satisfies Record<string, readonly [string, string]>;
 
 type Key = keyof typeof table;

@@ -15,6 +15,7 @@ import { getAlertCounts } from '../src/lib/alerts';
 import { calcBill } from '../src/lib/gst';
 import { fetchGstr1Rows } from '../src/lib/gstr1';
 import * as G from '../src/lib/gstr1json';
+import * as Pl from '../src/lib/plans';
 import * as Rp from '../src/lib/reports';
 import { searchEverything } from '../src/db/search';
 import { buildDoc } from '../src/pdf/data';
@@ -474,4 +475,50 @@ test('every bill design prints, and CGST per item adds up to the bill to the pai
     const many = Array.from({ length: 30 }, (_, i) => ({ ...lines[0], id: `m${i}` }));
     assert.ok(renderInvoiceHtml(buildDoc(biz, invoice, many, { isPro: true }), t.id).includes('sheet long"'), t.id);
   }
+});
+
+test('plans: free app when payments are off; limits, expiry and saving when on', () => {
+  const now = Date.parse('2026-12-28T05:00:00Z');
+  const off = Pl.DEFAULT_CONFIG;
+  const on = { ...off, payments_enabled: true };
+  const pay = (plan_id: string, expires_at: string) => ({
+    order_id: plan_id, plan_id, expires_at, amount_paise: 1, payment_id: 'p', starts_at: '', paid_at: '',
+  });
+  const none = { expires_at: null, payments: [] };
+  assert.equal(off.payments_enabled, false);
+  assert.equal(Pl.planStatus(off, none, now), 'pro');
+  assert.equal(Pl.hasYearly(off, null, now), true);
+  assert.equal(Pl.canCreateBill(off, 'pro', 500), true);
+
+  assert.equal(Pl.planStatus(on, null, now), 'unknown'); // never reached the server: nothing locked
+  assert.equal(Pl.canCreateBill(on, 'unknown', 500), true);
+  assert.equal(Pl.planStatus(on, none, now), 'free');
+  assert.equal(Pl.canCreateBill(on, 'free', 2), true);
+  assert.equal(Pl.canCreateBill(on, 'free', 3), false);
+
+  const old = '2026-12-01T00:00:00Z', later = '2027-03-28T05:00:00Z', far = '2028-03-28T05:00:00Z';
+  assert.equal(Pl.planStatus(on, { expires_at: old, payments: [pay('pro_3m', old)] }, now), 'free');
+  const three = { expires_at: later, payments: [pay('pro_3m', later)] };
+  assert.equal(Pl.planStatus(on, three, now), 'pro');
+  assert.equal(Pl.hasYearly(on, three, now), false);
+  assert.equal(Pl.hasYearly(on, { expires_at: far, payments: [pay('pro_12m', far), pay('pro_3m', later)] }, now), true);
+  assert.equal(Pl.hasYearly(on, { expires_at: later, payments: [pay('pro_3m', later), pay('pro_12m', old)] }, now), false);
+  assert.deepEqual(on.plans.map((p) => Pl.savePercent(p, on.plans)), [0, 9, 11]);
+});
+
+test('free bill count: old dates, deleting and cancelling do not give bills back; quotations are free', async () => {
+  const s = await setup();
+  const since = Pl.monthStartISO(new Date());
+  const n = () => Pl.countBillsMade(s.db as never, since);
+  assert.equal(await n(), 0);
+  const a = await bill(s, s.party, 1);
+  const b = await bill(s, s.party, 1);
+  assert.equal(await n(), 2);
+  await s.db.runAsync("UPDATE invoices SET invoice_date = '2020-01-01' WHERE id = ?", a);
+  await s.db.runAsync('UPDATE invoices SET deleted_at = ? WHERE id = ?', new Date().toISOString(), b);
+  assert.equal(await n(), 2);
+  await s.db.runAsync("UPDATE invoices SET doc_type = 'quotation' WHERE id = ?", a);
+  assert.equal(await n(), 1);
+  await s.db.runAsync("UPDATE invoices SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ?", b);
+  assert.equal(await n(), 0); // last month's bills do not count
 });

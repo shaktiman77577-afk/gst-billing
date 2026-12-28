@@ -29,6 +29,7 @@ import {
 } from '../../src/db/invoices';
 import { convertQuotationToBill } from '../../src/db/quotations';
 import { useBusiness } from '../../src/hooks/useBusiness';
+import { useMembership } from '../../src/hooks/useMembership';
 import { useBillActions } from '../../src/hooks/useBillActions';
 import { formatDate } from '../../src/lib/dates';
 import { formatPaise } from '../../src/lib/money';
@@ -51,6 +52,7 @@ export default function BillDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [data, setData] = useState<Data | null>(null);
   const [converting, setConverting] = useState(false);
+  const { allowNewBill } = useMembership();
   const [copy, setCopy] = useState<CopyKind>('original');
   const { busy, run } = useBillActions(business, data, copy);
 
@@ -100,7 +102,7 @@ export default function BillDetailScreen() {
   const showQr = !!upiId && !cancelled && !isCn && !isQuotation && balance > 0;
 
   const onConvert = async () => {
-    if (!business || !businessId) return;
+    if (!business || !businessId || !(await allowNewBill())) return;
     setConverting(true);
     try {
       const billId = await convertQuotationToBill(db, {

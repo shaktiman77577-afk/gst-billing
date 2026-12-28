@@ -2,7 +2,6 @@
 // everyone). Used for:
 //   • force update  — min_version_code: older builds are blocked
 //   • soft update   — latest_version_code: older builds see "update available"
-//   • paid launch   — paid_launch_at: free trial counts from this date
 // The last good copy is cached, so the app still knows offline.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
@@ -12,11 +11,10 @@ export type AppConfig = {
   min_version_code: number;
   latest_version_code: number;
   update_message: string | null;
-  paid_launch_at: string | null;
 };
 
 const CACHE_KEY = 'app_config_v1';
-const EMPTY: AppConfig = { min_version_code: 0, latest_version_code: 0, update_message: null, paid_launch_at: null };
+const EMPTY: AppConfig = { min_version_code: 0, latest_version_code: 0, update_message: null };
 
 let memo: { cfg: AppConfig; at: number } | null = null;
 const FRESH_MS = 5 * 60_000;
@@ -54,7 +52,7 @@ export async function getAppConfig(force = false): Promise<AppConfig> {
   try {
     const { data, error } = await supabase
       .from('app_config')
-      .select('min_version_code, latest_version_code, update_message, paid_launch_at')
+      .select('min_version_code, latest_version_code, update_message')
       .eq('id', 1)
       .maybeSingle();
     if (error || !data) throw error ?? new Error('no config');

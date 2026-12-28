@@ -37,15 +37,10 @@ export default function RecycleScreen() {
   const { t, language } = useApp();
   const business = useBusiness();
   const mem = useMembership();
-  // Restoring is a Yearly-plan feature. Everyone can still see the list and
-  // delete forever; trial / monthly / free users are told to take Yearly.
+  // Restoring comes with the 12-month plan. Everyone can still see the list and
+  // delete forever.
   const yearly = mem.isYearly;
-  const lockedMsg =
-    mem.status === 'trial'
-      ? t('v2_rcLockedTrial')
-      : mem.status === 'pro'
-        ? t('v2_rcLockedMonthly')
-        : t('v2_rcLockedFree');
+  const lockedMsg = mem.status === 'pro' ? t('v2_rcLockedMonthly') : t('v2_rcLockedFree');
   const openYearly = () => router.push('/settings/membership');
   const showYearlyGate = () =>
     AppAlert.alert(t('v2_rcLockedTitle'), lockedMsg, [
