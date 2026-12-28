@@ -3,7 +3,7 @@
     "name": "GST Billing",
     "slug": "gst-billing",
     "scheme": "gstbilling",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "plugins": [
@@ -30,7 +30,7 @@
     ],
     "android": {
       "package": "com.gstbilling.invoicemaker",
-      "versionCode": 100,
+      "versionCode": 110,
       "softwareKeyboardLayoutMode": "resize",
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {

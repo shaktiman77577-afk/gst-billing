@@ -1,14 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Button } from './ui';
 import { useApp } from '../context/AppContext';
-import { FREE_BILLS_PER_MONTH } from '../lib/membershipConfig';
-import { Plan, fetchPlans } from '../lib/membership';
+import { useMembership } from '../hooks/useMembership';
 import { formatPaise } from '../lib/money';
-import { colors, radius, shadow } from '../theme';
+import { savePercent } from '../lib/plans';
+import { colors, radius } from '../theme';
 
 type Props = {
   visible: boolean;
@@ -17,27 +16,7 @@ type Props = {
 
 export function PaywallSheet({ visible, onClose }: Props) {
   const { t } = useApp();
-  const [plans, setPlans] = useState<Plan[] | null>(null);
-
-  useEffect(() => {
-    if (!visible) return;
-    let alive = true;
-    fetchPlans()
-      .then((ps) => {
-        if (alive) setPlans(ps);
-      })
-      .catch(() => {
-        if (alive) setPlans([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [visible]);
-
-  const monthly = plans?.find((p) => p.duration_days < 300);
-  const yearly = plans?.find((p) => p.duration_days >= 300);
-  const monthlyPrice = monthly ? formatPaise(monthly.price_paise) : formatPaise(9900);
-  const yearlyPrice = yearly ? formatPaise(yearly.price_paise) : formatPaise(79900);
+  const { config } = useMembership();
 
   const goPlans = () => {
     onClose();
@@ -53,25 +32,28 @@ export function PaywallSheet({ visible, onClose }: Props) {
           <View style={styles.iconWrap}>
             <Ionicons name="lock-closed" size={30} color={colors.primary} />
           </View>
-          <Text style={styles.title}>{t('mem_pwTitle').replace('{limit}', String(FREE_BILLS_PER_MONTH))}</Text>
+          <Text style={styles.title}>{t('mem_pwTitle').replace('{limit}', String(config.free_bills_per_month))}</Text>
           <Text style={styles.body}>{t('mem_pwBody')}</Text>
 
           <View style={styles.priceRow}>
-            <View style={styles.priceTile}>
-              <Text style={styles.priceLabel}>{t('mem_planMonthly')}</Text>
-              <Text style={styles.priceValue}>{monthlyPrice}</Text>
-            </View>
-            <View style={styles.priceTile}>
-              <Text style={styles.priceLabel}>{t('mem_planYearly')}</Text>
-              <Text style={styles.priceValue}>{yearlyPrice}</Text>
-              <View style={styles.saveBadge}>
-                <Text style={styles.saveText}>{t('mem_saveYearly')}</Text>
-              </View>
-            </View>
+            {config.plans.map((p) => {
+              const pct = savePercent(p, config.plans);
+              return (
+                <View key={p.id} style={styles.priceTile}>
+                  <Text style={styles.priceLabel}>{t('v3_months').replace('{n}', String(p.months))}</Text>
+                  <Text style={styles.priceValue}>{formatPaise(p.price_paise)}</Text>
+                  {pct > 0 ? (
+                    <View style={styles.saveBadge}>
+                      <Text style={styles.saveText}>{t('v3_savePct').replace('{p}', String(pct))}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
           </View>
 
           <View style={styles.feats}>
-            {(['mem_featUnlimited', 'mem_featWhiteLabel', 'mem_featAutoBackup', 'mem_featExports'] as const).map((k) => (
+            {(['mem_featUnlimited', 'mem_featThemes', 'mem_featWhiteLabel'] as const).map((k) => (
               <View key={k} style={styles.feat}>
                 <Ionicons name="checkmark-circle" size={16} color={colors.success} />
                 <Text style={styles.featText}>{t(k)}</Text>

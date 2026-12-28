@@ -16,6 +16,7 @@ import { convertChallanToBill } from '../../src/db/challans';
 import { formatQty } from '../../src/db/items';
 import { useBillActions } from '../../src/hooks/useBillActions';
 import { useBusiness } from '../../src/hooks/useBusiness';
+import { useMembership } from '../../src/hooks/useMembership';
 import { formatDate } from '../../src/lib/dates';
 import { amountInWords } from '../../src/lib/gst';
 import { formatPaise } from '../../src/lib/money';
@@ -31,6 +32,7 @@ export default function ChallanDetailScreen() {
   const [data, setData] = useState<Data | null>(null);
   const [converted, setConverted] = useState(false);
   const [converting, setConverting] = useState(false);
+  const { allowNewBill } = useMembership();
   const { busy, run } = useBillActions(business, data);
 
   const load = useCallback(async () => {
@@ -51,7 +53,7 @@ export default function ChallanDetailScreen() {
   const cancelled = !!inv.cancelled_at;
 
   const onConvert = async () => {
-    if (!business || !businessId) return;
+    if (!business || !businessId || !(await allowNewBill())) return;
     setConverting(true);
     try {
       const billId = await convertChallanToBill(db, {

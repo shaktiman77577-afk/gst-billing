@@ -11,7 +11,7 @@ import { LanguageToggle } from '../../src/components/LanguageToggle';
 import { Card, Hairline, IconChip, IconName, MadeInIndia, MenuRow, Overline } from '../../src/components/ui';
 import { useApp } from '../../src/context/AppContext';
 import { useMembership } from '../../src/hooks/useMembership';
-import { MONETIZATION_ENABLED } from '../../src/lib/features';
+import { openSupport } from '../../src/lib/support';
 import { getMeta } from '../../src/db/meta';
 import { stateName } from '../../src/data/states';
 import { useBusiness } from '../../src/hooks/useBusiness';
@@ -209,7 +209,7 @@ export default function MoreScreen() {
             <View style={styles.langToggle}>
               <LanguageToggle />
             </View>
-            {MONETIZATION_ENABLED ? (
+            {mem.paymentsOn ? (
               <>
                 <Hairline />
                 <MenuRow
@@ -221,6 +221,16 @@ export default function MoreScreen() {
                 />
               </>
             ) : null}
+            <Hairline />
+            <MenuRow
+              icon="logo-whatsapp"
+              iconBg={colors.successSoft}
+              iconFg={colors.success}
+              title={t('v3_support')}
+              subtitle={t('v3_supportHint')}
+              subtitleLines={1}
+              onPress={() => void openSupport(email).catch(() => AppAlert.alert(t('v3_support'), t('v3_supportFail')))}
+            />
           </Card>
         </View>
 

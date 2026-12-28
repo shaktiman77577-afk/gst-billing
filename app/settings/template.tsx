@@ -24,8 +24,7 @@ export default function TemplateScreen() {
   const db = useSQLiteContext();
   const { t, businessId } = useApp();
   const business = useBusiness();
-  const mem = useMembership();
-  const isPro = mem.status === 'pro';
+  const { isPro } = useMembership();
   const [template, setTemplate] = useState<string | null>(null);
   const [color, setColor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);

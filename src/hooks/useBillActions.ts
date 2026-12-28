@@ -19,7 +19,7 @@ export function useBillActions(
   copy?: CopyKind,
 ) {
   const { t } = useApp();
-  const isPro = useMembership().status === 'pro';
+  const { isPro } = useMembership();
   const [busy, setBusy] = useState<BillAction | null>(null);
 
   const run = async (kind: BillAction) => {
