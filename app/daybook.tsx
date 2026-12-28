@@ -284,8 +284,8 @@ const styles = StyleSheet.create({
   sectionGrow: { flex: 1 },
   dateNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   navBtn: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     borderRadius: radius.md,
     backgroundColor: colors.card,
     alignItems: 'center',

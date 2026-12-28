@@ -17,6 +17,8 @@ import { fetchGstr1Rows } from '../src/lib/gstr1';
 import * as G from '../src/lib/gstr1json';
 import * as Rp from '../src/lib/reports';
 import { searchEverything } from '../src/db/search';
+import { buildDoc } from '../src/pdf/data';
+import { renderInvoiceHtml } from '../src/pdf/templates';
 import { buildTallyVouchers, fetchTallyDocs } from '../src/lib/tally';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -175,6 +177,8 @@ test('restoring an edited purchase brings back only its latest lines and its pay
   await buy(s, 12, { purchaseId: id, paidPaise: 200000 });
   assert.equal(await stock(s), 112);
   const before = await bal(s);
+  // Old lines are told apart by when they were removed; nobody deletes in the same millisecond.
+  await new Promise((r) => setTimeout(r, 5));
   await P.deletePurchase(s.db, id);
   assert.equal(await stock(s), 100);
   assert.equal(await bal(s), 0);
@@ -426,4 +430,25 @@ test('a challan counts as converted only while its bill stands', async () => {
   assert.ok((await C.listChallans(s.db, s.biz))[0].ref_invoice_no);
   await I.cancelInvoice(s.db, b);
   assert.equal((await C.listChallans(s.db, s.biz))[0].ref_invoice_no, null);
+});
+
+test('grid bill gives HSN and tax enough room, and shrinks text only for very long amounts', async () => {
+  const s = await setup();
+  const id = await bill(s, s.party, 25);
+  const { invoice, lines } = (await I.getInvoice(s.db, id))!;
+  const biz = (await s.db.getFirstAsync('SELECT * FROM businesses WHERE id = ?', s.biz)) as never;
+  const layout = (k: number) => {
+    const big = { ...invoice, total_paise: invoice.total_paise * k, cgst_paise: invoice.cgst_paise * k, sgst_paise: invoice.sgst_paise * k };
+    const ls = lines.map((l) => ({ ...l, hsn: '29037100', tax_paise: l.tax_paise * k, amount_paise: l.amount_paise * k, rate_paise: l.rate_paise * k }));
+    const grid = renderInvoiceHtml(buildDoc(biz, big, ls, { isPro: true }), 'advance');
+    const widths = [...grid.match(/<colgroup>(.*?)<\/colgroup>/)![1].matchAll(/width:([\d.]+)%/g)].map((m) => Number(m[1]));
+    return { widths, font: Number(grid.match(/class="grow" style="font-size:([\d.]+)px/)![1]) };
+  };
+  const normal = layout(1);
+  assert.equal(normal.font, 11);
+  assert.ok(normal.widths[2] > 10, `HSN column is ${normal.widths[2]}%`);
+  assert.ok(Math.abs(normal.widths.reduce((a, b) => a + b, 0) - 100) < 0.1);
+  const huge = layout(100000);
+  assert.ok(huge.font < 11 && huge.font >= 8);
+  assert.ok(huge.widths[1] >= 20, 'item name keeps its room');
 });

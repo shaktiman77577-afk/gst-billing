@@ -336,7 +336,7 @@ const styles = StyleSheet.create({
   divider: { height: 1, backgroundColor: colors.border },
   actions: { flexDirection: 'row', gap: 12 },
   wa: {
-    minHeight: 52,
+    minHeight: 46,
     borderRadius: radius.md,
     backgroundColor: '#E4F4E9',
     flexDirection: 'row',

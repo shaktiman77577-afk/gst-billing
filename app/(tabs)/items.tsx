@@ -277,7 +277,7 @@ const styles = StyleSheet.create({
   },
   sumCol: { flex: 1, gap: 2 },
   sumLabel: { fontSize: text.xs, lineHeight: 16, color: colors.muted },
-  sumValue: { fontSize: 17, lineHeight: 22, fontWeight: '700', color: colors.text, ...tabular },
+  sumValue: { fontSize: 15, lineHeight: 19, fontWeight: '700', color: colors.text, ...tabular },
   sumDivider: { width: 1, backgroundColor: colors.border, marginHorizontal: spacing.lg },
   row: {
     flexDirection: 'row',

@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
 import { formatQty, isLowStock, Item, roundQty } from '../db/items';
 import { formatPaise } from '../lib/money';
+import { haptic } from '../lib/haptics';
 import { colors, radius, text } from '../theme';
 import { QTY_PATTERN } from './BillLineCard';
 import { SearchBar } from './SearchBar';
@@ -76,6 +77,10 @@ export function ItemPicker({ visible, items, counts, recent = 0, onClose, onAdd,
     const q = query.trim().toLowerCase();
     return q ? items.filter((i) => i.name.toLowerCase().includes(q) || (i.hsn ?? '').includes(q)) : items;
   }, [items, query]);
+  const add = (item: Item) => {
+    haptic.tick();
+    onAdd(item);
+  };
   const lineCount = Object.values(counts).filter((n) => n > 0).length;
 
   return (
@@ -110,7 +115,7 @@ export function ItemPicker({ visible, items, counts, recent = 0, onClose, onAdd,
               {!query && recent > 0 && (index === 0 || index === recent) ? (
                 <Overline style={styles.group}>{index === 0 ? t('v3_recent') : t('v3_allNames')}</Overline>
               ) : null}
-              <Pressable style={[styles.row, n > 0 && styles.rowActive]} onPress={() => onAdd(item)}>
+              <Pressable style={[styles.row, n > 0 && styles.rowActive]} onPress={() => add(item)}>
                 <View style={styles.flex}>
                   <Text style={styles.name} numberOfLines={1}>
                     {item.name}
@@ -129,7 +134,7 @@ export function ItemPicker({ visible, items, counts, recent = 0, onClose, onAdd,
                   <PickerQtyStepper
                     item={item}
                     value={n}
-                    onAdd={() => onAdd(item)}
+                    onAdd={() => add(item)}
                     onRemoveOne={() => onRemoveOne(item)}
                     onSetQty={(q) => onSetQty(item, q)}
                   />
@@ -182,7 +187,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     paddingVertical: 9,
     paddingHorizontal: 12,
-    minHeight: 48,
+    minHeight: 42,
     borderWidth: 1.5,
     borderColor: 'transparent',
   },

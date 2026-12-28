@@ -52,9 +52,18 @@ export default function RootLayout() {
                 screenOptions={{
                   headerShown: false,
                   contentStyle: { backgroundColor: colors.background },
-                  animation: 'fade',
+                  // Screens slide in from the right with the old one moving along.
+                  animation: 'ios_from_right',
                 }}
-              />
+              >
+                {/* Moving between login, setup and the app is not "going deeper". */}
+                <Stack.Screen name="index" options={{ animation: 'fade' }} />
+                <Stack.Screen name="login" options={{ animation: 'fade' }} />
+                <Stack.Screen name="restoring" options={{ animation: 'fade' }} />
+                <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
+                <Stack.Screen name="search" options={{ animation: 'fade' }} />
+                <Stack.Screen name="bill/saved" options={{ animation: 'fade_from_bottom' }} />
+              </Stack>
             </UpdateGate>
             <DialogHost />
           </SyncProvider>

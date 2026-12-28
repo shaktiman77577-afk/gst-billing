@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { ComponentProps, ReactNode, useCallback, useRef, useState } from 'react';
+import { ComponentProps, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -12,8 +12,10 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
+import { Press } from './motion';
 import { Text, TextInput } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { haptic } from '../lib/haptics';
 import { colors, radius, shadow, shadowSm, spacing, text } from '../theme';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -102,6 +104,10 @@ export function Hint({ children }: { children: ReactNode }) {
 }
 
 export function ErrorText({ children }: { children: ReactNode }) {
+  // A refused save is felt as well as read.
+  useEffect(() => {
+    if (children) haptic.error();
+  }, [children]);
   if (!children) return null;
   return (
     <View style={styles.errorBox}>
@@ -125,7 +131,7 @@ export function Button({ label, onPress, loading, disabled, icon, variant = 'pri
   const fg =
     variant === 'primary' ? colors.white : variant === 'danger' ? colors.danger : colors.primary;
   return (
-    <Pressable
+    <Press
       onPress={onPress}
       disabled={isDisabled}
       style={({ pressed }) => [
@@ -143,10 +149,12 @@ export function Button({ label, onPress, loading, disabled, icon, variant = 'pri
       ) : (
         <View style={styles.buttonRow}>
           {icon ? <Ionicons name={icon} size={18} color={fg} /> : null}
-          <Text style={[styles.buttonLabel, { color: fg }]}>{label}</Text>
+          <Text style={[styles.buttonLabel, { color: fg }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+            {label}
+          </Text>
         </View>
       )}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -218,7 +226,7 @@ export function Chips<T extends string>({
       {options.map((o) => {
         const selected = o.value === value;
         return (
-          <Pressable
+          <Press
             key={o.value}
             onPress={() => onChange(o.value)}
             style={[styles.chip, selected && styles.chipSelected]}
@@ -227,7 +235,7 @@ export function Chips<T extends string>({
               <Ionicons name={o.icon} size={16} color={selected ? colors.white : colors.muted} />
             ) : null}
             <Text style={[styles.chipLabel, selected && styles.chipLabelSelected]}>{o.label}</Text>
-          </Pressable>
+          </Press>
         );
       })}
     </View>
@@ -249,7 +257,7 @@ export function Segmented<T extends string>({
       {options.map((o) => {
         const on = o.value === value;
         return (
-          <Pressable
+          <Press
             key={o.value}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
@@ -259,7 +267,7 @@ export function Segmented<T extends string>({
             <Text style={[styles.segmentText, on && styles.segmentTextOn]} numberOfLines={1}>
               {o.label}
             </Text>
-          </Pressable>
+          </Press>
         );
       })}
     </View>
@@ -449,7 +457,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { fontSize: text.md, fontWeight: '700', color: colors.text, lineHeight: 20 },
   sectionSubtitle: { fontSize: text.xs, color: colors.muted, marginTop: 1 },
-  title: { fontSize: 20, lineHeight: 26, fontWeight: '700', color: colors.text },
+  title: { fontSize: 17, lineHeight: 22, fontWeight: '700', color: colors.text },
   hint: { fontSize: text.sm, color: colors.muted },
   errorBox: {
     flexDirection: 'row',
@@ -464,7 +472,7 @@ const styles = StyleSheet.create({
   helperRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.xs },
   helper: { color: colors.success, fontSize: text.sm },
   button: {
-    minHeight: 52,
+    minHeight: 46,
     borderRadius: radius.md + 2,
     alignItems: 'center',
     justifyContent: 'center',
@@ -474,15 +482,15 @@ const styles = StyleSheet.create({
   buttonPrimary: { backgroundColor: colors.primary },
   buttonOutline: { backgroundColor: colors.primarySoft },
   buttonDanger: { backgroundColor: colors.dangerSoft },
-  buttonTextOnly: { minHeight: 44 },
-  buttonLabel: { fontSize: 16, fontWeight: '700' },
+  buttonTextOnly: { minHeight: 40 },
+  buttonLabel: { fontSize: 14, fontWeight: '700' },
   field: { gap: 6 },
   label: { fontSize: text.xs, fontWeight: '500', color: colors.muted },
   optional: { fontWeight: '400', color: colors.faint },
   inputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 50,
+    minHeight: 44,
     borderWidth: 1,
     borderColor: colors.borderStrong,
     borderRadius: radius.md,
@@ -497,7 +505,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     borderRadius: radius.md,
     paddingHorizontal: 16,
-    minHeight: 44,
+    minHeight: 40,
     backgroundColor: colors.primarySoft,
   },
   chipSelected: { backgroundColor: colors.primary },
@@ -508,7 +516,7 @@ const styles = StyleSheet.create({
   madeHindi: { fontSize: text.xs, color: colors.faint },
   // Elegant row language
   iconChip: { alignItems: 'center', justifyContent: 'center' },
-  menuRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 10, minHeight: 52 },
+  menuRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 10, minHeight: 46 },
   menuTextWrap: { flex: 1 },
   menuTitle: { fontSize: text.md, fontWeight: '500', color: colors.text, lineHeight: 20 },
   menuSubtitle: { fontSize: text.xs, color: colors.muted, marginTop: 1, lineHeight: 16 },
@@ -516,7 +524,7 @@ const styles = StyleSheet.create({
   // Slim card variant for lists: wrap MenuRows + Hairlines in <Card list>.
   list: { paddingVertical: 6, gap: 0 },
   segment: { flexDirection: 'row', backgroundColor: colors.divider, borderRadius: radius.md + 2, padding: 3, gap: 3 },
-  segmentBtn: { flex: 1, height: 44, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  segmentBtn: { flex: 1, height: 40, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   segmentBtnOn: {
     backgroundColor: colors.card,
     shadowColor: '#0F172A',

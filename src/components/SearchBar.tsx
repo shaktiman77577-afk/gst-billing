@@ -44,7 +44,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceAlt,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    minHeight: 48,
+    minHeight: 42,
   },
   input: { flex: 1, paddingVertical: 8, fontSize: text.md, color: colors.text },
 });

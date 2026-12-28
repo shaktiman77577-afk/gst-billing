@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { colors, radius, spacing, text } from '../theme';
+import { ScaleIn } from './motion';
 import { Text } from './Text';
 
 export type DialogButton = {
@@ -95,7 +96,7 @@ export function DialogHost() {
   return (
     <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onBack}>
       <View style={styles.backdrop}>
-        <View style={styles.card} accessibilityRole="alert">
+        <ScaleIn key={req.title} style={styles.card} accessibilityRole="alert">
           {tone ? (
             <View style={[styles.icon, { backgroundColor: tone.bg }]}>
               <Ionicons name={tone.icon} size={22} color={tone.fg} />
@@ -131,7 +132,7 @@ export function DialogHost() {
               );
             })}
           </View>
-        </View>
+        </ScaleIn>
       </View>
     </Modal>
   );
@@ -160,12 +161,12 @@ const styles = StyleSheet.create({
   },
   icon: { width: 40, height: 40, borderRadius: radius.md + 2, alignItems: 'center', justifyContent: 'center' },
   texts: { gap: 6 },
-  title: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: colors.text },
+  title: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: colors.text },
   message: { fontSize: text.md, lineHeight: 20, color: colors.muted },
   row: { flexDirection: 'row', gap: spacing.sm },
   column: { gap: spacing.sm },
   btn: {
-    height: 44,
+    height: 40,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',

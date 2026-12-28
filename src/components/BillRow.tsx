@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { useApp } from '../context/AppContext';
 import { InvoiceListRow, isReturnKind } from '../db/invoices';
@@ -49,7 +49,8 @@ export function BillRow({
   return (
     <Pressable
       onPress={() => openDocument(bill)}
-      style={({ pressed }) => [styles.row, !flat && styles.card, pressed && { opacity: 0.7 }]}
+      android_ripple={{ color: colors.primaryLight }}
+      style={({ pressed }) => [styles.row, !flat && styles.card, pressed && Platform.OS !== 'android' && { opacity: 0.7 }]}
     >
       <View style={styles.flex}>
         <Text style={styles.party} numberOfLines={1}>
@@ -73,13 +74,13 @@ export function BillRow({
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11, minHeight: 60 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, minHeight: 52 },
   card: { backgroundColor: colors.card, borderRadius: radius.lg, paddingHorizontal: 14 },
   flex: { flex: 1, minWidth: 0 },
-  party: { fontSize: 16, lineHeight: 22, fontWeight: '500', color: colors.text },
-  sub: { fontSize: text.xs, lineHeight: 18, color: colors.muted, ...tabular },
+  party: { fontSize: 14, lineHeight: 19, fontWeight: '500', color: colors.text },
+  sub: { fontSize: text.xs, lineHeight: 16, color: colors.muted, ...tabular },
   right: { alignItems: 'flex-end', maxWidth: '55%' },
-  amount: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: colors.text, ...tabular },
+  amount: { fontSize: 14, lineHeight: 19, fontWeight: '700', color: colors.text, ...tabular },
   strike: { color: colors.faint, textDecorationLine: 'line-through' },
-  status: { fontSize: text.xs, lineHeight: 18, fontWeight: '500', ...tabular },
+  status: { fontSize: text.xs, lineHeight: 16, fontWeight: '500', ...tabular },
 });

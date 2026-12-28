@@ -3,12 +3,12 @@ import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { BillRow } from '../../src/components/BillRow';
 import { DateRangePicker } from '../../src/components/DateRangePicker';
 import { EmptyState } from '../../src/components/EmptyState';
 import { Header } from '../../src/components/Header';
+import { Sheet } from '../../src/components/motion';
 import { SearchBar } from '../../src/components/SearchBar';
 import { Text } from '../../src/components/Text';
 import { useApp } from '../../src/context/AppContext';
@@ -37,7 +37,6 @@ const TABS: { id: Tab; label: StringKey }[] = [
 
 export default function BillsScreen() {
   const db = useSQLiteContext();
-  const insets = useSafeAreaInsets();
   const { t, businessId } = useApp();
   const params = useLocalSearchParams<{ kind?: string; at?: string }>();
   const [kind, setKind] = useState<DocKind>('sale');
@@ -175,9 +174,7 @@ export default function BillsScreen() {
           setRangeSheet(false);
         }}
       />
-      <Modal visible={kindSheet} transparent animationType="fade" onRequestClose={() => setKindSheet(false)} statusBarTranslucent navigationBarTranslucent>
-        <Pressable style={styles.backdrop} onPress={() => setKindSheet(false)}>
-          <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+      <Sheet visible={kindSheet} onClose={() => setKindSheet(false)} style={styles.sheet}>
             {KINDS.map((k) => (
               <Pressable
                 key={k.id}
@@ -191,9 +188,7 @@ export default function BillsScreen() {
                 {k.id === kind ? <Ionicons name="checkmark" size={20} color={colors.primary} /> : null}
               </Pressable>
             ))}
-          </View>
-        </Pressable>
-      </Modal>
+      </Sheet>
     </View>
   );
 }
@@ -230,24 +225,23 @@ function PickButton({
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
   pickRow: { flexDirection: 'row', gap: 8 },
-  pick: { flex: 1, flexDirection: 'row', alignItems: 'center', height: 44, borderRadius: radius.md, backgroundColor: colors.primarySoft },
-  pickMain: { flex: 1, height: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
+  pick: { flex: 1, flexDirection: 'row', alignItems: 'center', height: 40, borderRadius: radius.md, backgroundColor: colors.primarySoft },
+  pickMain: { flex: 1, height: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
   pickText: { flex: 1, fontSize: text.sm, fontWeight: '700', color: colors.primary },
   pickClear: { paddingRight: 12 },
   tabs: { flexDirection: 'row', gap: 8 },
-  tab: { flex: 1, height: 44, borderRadius: radius.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  tab: { flex: 1, height: 40, borderRadius: radius.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   tabOn: { backgroundColor: colors.primary },
   tabText: { fontSize: text.sm, fontWeight: '700', color: colors.text },
   list: { padding: spacing.lg, paddingBottom: 32 },
   summary: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
-  count: { flexShrink: 1, fontSize: text.md, lineHeight: 21, color: colors.textSecondary, ...tabular },
-  due: { fontSize: text.md, lineHeight: 21, fontWeight: '700', color: colors.text, ...tabular },
+  count: { flexShrink: 1, fontSize: text.md, lineHeight: 19, color: colors.textSecondary, ...tabular },
+  due: { fontSize: text.md, lineHeight: 19, fontWeight: '700', color: colors.text, ...tabular },
   row: { backgroundColor: colors.card, paddingHorizontal: 16 },
   rowFirst: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
   rowLast: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
   rowSep: { borderBottomWidth: 1, borderBottomColor: colors.divider },
-  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15,23,42,0.55)' },
-  sheet: { backgroundColor: colors.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingHorizontal: 20, paddingTop: 12 },
-  sheetRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 54 },
-  sheetText: { fontSize: 17, color: colors.text },
+  sheet: { paddingHorizontal: 18 },
+  sheetRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 46 },
+  sheetText: { fontSize: 15, color: colors.text },
 });

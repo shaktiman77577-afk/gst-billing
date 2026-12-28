@@ -114,7 +114,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     paddingVertical: 9,
     paddingHorizontal: 12,
-    minHeight: 48,
+    minHeight: 42,
     borderWidth: 1,
     borderColor: colors.border,
     borderStyle: 'dashed',
@@ -127,7 +127,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     paddingVertical: 9,
     paddingHorizontal: 12,
-    minHeight: 48,
+    minHeight: 42,
   },
   avatar: {
     width: 34,

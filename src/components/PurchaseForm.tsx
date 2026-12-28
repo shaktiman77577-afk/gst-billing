@@ -32,6 +32,7 @@ import { FormHeader } from './FormHeader';
 import { ItemPicker } from './ItemPicker';
 import { PartyPicker } from './PartyPicker';
 import { PaymentChoice, PayWhen } from './PaymentChoice';
+import { Money } from './motion';
 import { Text } from './Text';
 import { Button, Card, Field, Hint, Screen } from './ui';
 
@@ -297,9 +298,7 @@ export function PurchaseForm({ isReturn = false }: { isReturn?: boolean }) {
         footer={
           <View style={styles.footerRow}>
             <View style={styles.flex}>
-              <Text style={styles.footerTotal} numberOfLines={1} adjustsFontSizeToFit>
-                {formatPaise(totals.totalPaise)}
-              </Text>
+              <Money paise={totals.totalPaise} style={styles.footerTotal} numberOfLines={1} adjustsFontSizeToFit />
               <Text style={styles.sub} numberOfLines={1}>
                 {taxTotal > 0 ? t('v3_includesGst').replace('{amount}', formatPaise(taxTotal)) : t('totalAmount')}
               </Text>
@@ -489,21 +488,21 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   row: { flexDirection: 'row', gap: 12 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  party: { fontSize: text.lg, lineHeight: 23, fontWeight: '700', color: colors.text },
+  party: { fontSize: text.lg, lineHeight: 20, fontWeight: '700', color: colors.text },
   sub: { fontSize: text.xs, lineHeight: 19, color: colors.muted },
   warn: { fontSize: text.xs, lineHeight: 18, color: '#7A3E06', backgroundColor: '#FEF3DC', padding: 10, borderRadius: radius.sm },
-  small: { height: 44, paddingHorizontal: 16, borderRadius: radius.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  small: { height: 40, paddingHorizontal: 16, borderRadius: radius.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
   smallText: { fontSize: text.sm, fontWeight: '700', color: colors.primary },
-  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
-  switchText: { fontSize: text.md, lineHeight: 21, fontWeight: '500', color: colors.text },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 40 },
+  switchText: { fontSize: text.md, lineHeight: 19, fontWeight: '500', color: colors.text },
   sumRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
   sumLabel: { flexShrink: 1, fontSize: text.sm, lineHeight: 20, color: colors.muted },
   sumValue: { fontSize: text.sm, lineHeight: 20, color: colors.text, ...tabular },
   footerRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  footerTotal: { fontSize: text.xxl, lineHeight: 30, fontWeight: '700', color: colors.text, ...tabular },
+  footerTotal: { fontSize: text.xxl, lineHeight: 24, fontWeight: '700', color: colors.text, ...tabular },
   pickList: { padding: 16, gap: 8 },
   pickHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
-  pickTitle: { flex: 1, fontSize: text.xl, lineHeight: 26, fontWeight: '700', color: colors.text },
-  pick: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, padding: 12, borderRadius: radius.md, backgroundColor: colors.card },
+  pickTitle: { flex: 1, fontSize: text.xl, lineHeight: 22, fontWeight: '700', color: colors.text },
+  pick: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, padding: 12, borderRadius: radius.md, backgroundColor: colors.card },
   pickAmt: { fontSize: text.md, fontWeight: '700', color: colors.text, ...tabular },
 });

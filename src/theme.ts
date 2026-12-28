@@ -2,7 +2,7 @@ import type { TextStyle } from 'react-native';
 
 // One place for all colours, sizes, fonts and shadows.
 // Design language (v3): white cards on a cool grey ground, navy for the one
-// main action, large touch targets and plain words. IBM Plex Sans, weights
+// main action, compact rows and plain words. IBM Plex Sans, weights
 // 400/500/600 only, tabular numbers for money.
 export const colors = {
   primary: '#1E3A8A', // brand navy
@@ -34,7 +34,7 @@ export const colors = {
 };
 
 // xl is kept for bottom sheets only.
-export const radius = { sm: 8, md: 12, lg: 16, xl: 24, pill: 999 };
+export const radius = { sm: 6, md: 8, lg: 12, xl: 18, pill: 999 };
 
 // Cards rely on hairline borders now, so the default shadows are off.
 // The names stay so existing screens keep compiling.
@@ -57,13 +57,13 @@ export const shadowLg = {
   elevation: 4,
 };
 
-// Readable at arm's length over a shop counter. Body text is 15.
-export const text = { xs: 13, sm: 14, md: 15, lg: 17, xl: 20, xxl: 24, display: 30 };
+// Compact, office-app scale. Body text is 14.
+export const text = { xs: 12, sm: 13, md: 14, lg: 15, xl: 17, xxl: 19, display: 24 };
 
-export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28 };
+export const spacing = { xs: 4, sm: 8, md: 10, lg: 14, xl: 18, xxl: 24 };
 
 // Standard control heights.
-export const sizes = { control: 48, button: 52, tabBar: 64, header: 56 };
+export const sizes = { control: 44, button: 46, tabBar: 58, header: 52 };
 
 // ---------------------------------------------------------------------------
 // Fonts

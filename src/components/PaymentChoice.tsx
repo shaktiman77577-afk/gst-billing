@@ -1,8 +1,10 @@
 // "Payment received?" — Full, Part or Later. Used on sale and purchase bills.
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { PaymentMode } from '../db/invoices';
+import { haptic } from '../lib/haptics';
 import { colors, radius, text } from '../theme';
+import { Press } from './motion';
 import { Text } from './Text';
 import { Chips, Field } from './ui';
 
@@ -41,9 +43,12 @@ export function PaymentChoice({
         {options.map((o) => {
           const on = o.id === when;
           return (
-            <Pressable
+            <Press
               key={o.id}
-              onPress={() => onWhen(o.id)}
+              onPress={() => {
+                haptic.tick();
+                onWhen(o.id);
+              }}
               accessibilityRole="radio"
               accessibilityState={{ checked: on }}
               style={[styles.btn, on && styles.btnOn]}
@@ -51,7 +56,7 @@ export function PaymentChoice({
               <Text style={[styles.btnText, on && { color: colors.white }]} numberOfLines={1}>
                 {o.label}
               </Text>
-            </Pressable>
+            </Press>
           );
         })}
       </View>
@@ -67,9 +72,9 @@ export function PaymentChoice({
 }
 
 const styles = StyleSheet.create({
-  title: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: colors.text },
+  title: { fontSize: 14, lineHeight: 19, fontWeight: '700', color: colors.text },
   row: { flexDirection: 'row', gap: 8 },
-  btn: { flex: 1, height: 48, borderRadius: radius.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  btn: { flex: 1, height: 42, borderRadius: radius.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
   btnOn: { backgroundColor: colors.primary },
   btnText: { fontSize: text.md, fontWeight: '700', color: colors.text },
   note: { fontSize: text.sm, lineHeight: 20, color: colors.textSecondary },
