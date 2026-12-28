@@ -4,10 +4,11 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Image, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { openDocument } from '../../src/components/BillRow';
+import { FadeIn, PopIn, Press } from '../../src/components/motion';
 import { Text } from '../../src/components/Text';
 import { Button } from '../../src/components/ui';
 import { useApp } from '../../src/context/AppContext';
@@ -15,6 +16,7 @@ import { DocType, getInvoice, Invoice, InvoiceLine } from '../../src/db/invoices
 import { useBillActions } from '../../src/hooks/useBillActions';
 import { useBusiness } from '../../src/hooks/useBusiness';
 import { StringKey } from '../../src/i18n/strings';
+import { haptic } from '../../src/lib/haptics';
 import { formatPaise } from '../../src/lib/money';
 import { qrDataUrl, upiLink } from '../../src/pdf/qr';
 import { colors, radius, tabular, text } from '../../src/theme';
@@ -36,6 +38,8 @@ export default function BillSavedScreen() {
   const [data, setData] = useState<{ invoice: Invoice; lines: InvoiceLine[] } | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const { busy, run } = useBillActions(business, data);
+
+  useEffect(() => haptic.success(), []);
 
   useFocusEffect(
     useCallback(() => {
@@ -70,12 +74,13 @@ export default function BillSavedScreen() {
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 32 }]}>
         <View style={styles.top}>
-          <View style={styles.tick}>
-            <Ionicons name="checkmark" size={38} color={colors.white} />
-          </View>
+          <PopIn style={styles.tick}>
+            <Ionicons name="checkmark" size={32} color={colors.white} />
+          </PopIn>
           <Text style={styles.title}>{t(TITLE[inv.doc_type])}</Text>
         </View>
 
+        <FadeIn delay={90} style={styles.rest}>
         <View style={styles.card}>
           <View style={styles.row}>
             <View style={styles.flex}>
@@ -119,7 +124,7 @@ export default function BillSavedScreen() {
           </View>
         </View>
 
-        <Pressable
+        <Press
           onPress={() => run('whatsapp')}
           disabled={!!busy || !business}
           style={({ pressed }) => [styles.wa, (pressed || busy === 'whatsapp') && styles.pressed]}
@@ -132,11 +137,12 @@ export default function BillSavedScreen() {
               <Text style={styles.waText}>{t('v3_sendWhatsapp')}</Text>
             </>
           )}
-        </Pressable>
+        </Press>
         <View style={styles.row}>
           <White label={t('print')} busy={busy === 'print'} disabled={!!busy || !business} onPress={() => run('print')} />
           <White label={t('v3_sharePdf')} busy={busy === 'share'} disabled={!!busy || !business} onPress={() => run('share')} />
         </View>
+        </FadeIn>
       </ScrollView>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
@@ -153,9 +159,9 @@ export default function BillSavedScreen() {
 
 function White({ label, busy, disabled, onPress }: { label: string; busy: boolean; disabled: boolean; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={({ pressed }) => [styles.white, (pressed || busy) && styles.pressed]}>
+    <Press onPress={onPress} disabled={disabled} style={({ pressed }) => [styles.white, (pressed || busy) && styles.pressed]}>
       {busy ? <ActivityIndicator color={colors.primary} /> : <Text style={styles.whiteText}>{label}</Text>}
-    </Pressable>
+    </Press>
   );
 }
 
@@ -164,20 +170,21 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   pressed: { opacity: 0.75 },
   content: { padding: 16, gap: 12 },
+  rest: { gap: 12 },
   top: { alignItems: 'center', gap: 12, marginBottom: 12 },
-  tick: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: 22, lineHeight: 28, fontWeight: '700', color: colors.text },
+  tick: { width: 54, height: 54, borderRadius: 27, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 18, lineHeight: 24, fontWeight: '700', color: colors.text },
   card: { backgroundColor: colors.card, borderRadius: radius.lg + 2, padding: 18, gap: 14 },
   row: { flexDirection: 'row', gap: 10 },
   right: { alignItems: 'flex-end' },
-  party: { fontSize: text.lg, lineHeight: 23, fontWeight: '700', color: colors.text },
+  party: { fontSize: text.lg, lineHeight: 20, fontWeight: '700', color: colors.text },
   sub: { fontSize: text.sm, lineHeight: 20, color: colors.muted },
-  amount: { fontSize: 22, lineHeight: 28, fontWeight: '700', color: colors.text, ...tabular },
+  amount: { fontSize: 18, lineHeight: 24, fontWeight: '700', color: colors.text, ...tabular },
   status: { fontSize: text.sm, lineHeight: 20, fontWeight: '500', ...tabular },
   qrWrap: { alignItems: 'center', gap: 8 },
   qr: { width: 220, height: 220 },
   wa: {
-    minHeight: 58,
+    minHeight: 48,
     borderRadius: radius.lg,
     backgroundColor: '#0F7A3D',
     flexDirection: 'row',
@@ -185,9 +192,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
   },
-  waText: { fontSize: 17, fontWeight: '700', color: colors.white },
-  white: { flex: 1, minHeight: 54, borderRadius: radius.lg, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
-  whiteText: { fontSize: 16, fontWeight: '700', color: colors.text },
+  waText: { fontSize: 15, fontWeight: '700', color: colors.white },
+  white: { flex: 1, minHeight: 46, borderRadius: radius.lg, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center' },
+  whiteText: { fontSize: 14, fontWeight: '700', color: colors.text },
   footer: {
     flexDirection: 'row',
     gap: 10,

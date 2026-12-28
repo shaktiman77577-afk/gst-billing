@@ -46,5 +46,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   flex: { flex: 1 },
   subtitle: { color: colors.muted, fontSize: text.xs, fontWeight: '500' },
-  title: { color: colors.text, fontSize: text.xl, lineHeight: 28, fontWeight: '700', marginTop: 1 },
+  title: { color: colors.text, fontSize: text.xl, lineHeight: 24, fontWeight: '700', marginTop: 1 },
 });

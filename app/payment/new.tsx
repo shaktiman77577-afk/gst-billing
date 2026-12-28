@@ -339,7 +339,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   form: { gap: 14 },
-  partyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 44 },
+  partyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 40 },
   avatar: {
     width: 36,
     height: 36,
@@ -352,7 +352,7 @@ const styles = StyleSheet.create({
   partyName: { fontSize: text.md, lineHeight: 20, fontWeight: '500', color: colors.text },
   partySub: { fontSize: text.xs, lineHeight: 16, color: colors.muted, marginTop: 1, ...tabular },
   change: { fontSize: text.sm, fontWeight: '500', color: colors.primary },
-  amountInput: { fontSize: 18, fontWeight: '700', ...tabular },
+  amountInput: { fontSize: 16, fontWeight: '700', ...tabular },
   quickRow: { flexDirection: 'row', gap: spacing.sm, marginTop: -4 },
   quick: {
     height: 32,
@@ -379,6 +379,6 @@ const styles = StyleSheet.create({
   previewAmt: { fontSize: text.sm, fontWeight: '500', color: colors.text, ...tabular },
   footer: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   footLabel: { fontSize: text.xs, color: colors.muted },
-  footValue: { fontSize: 17, fontWeight: '700', color: colors.text, ...tabular },
+  footValue: { fontSize: 15, fontWeight: '700', color: colors.text, ...tabular },
   footBtn: { flex: 1.2 },
 });

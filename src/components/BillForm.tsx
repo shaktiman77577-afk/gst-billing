@@ -11,6 +11,7 @@ import { ItemPicker } from './ItemPicker';
 import { PartyPicker } from './PartyPicker';
 import { PaymentChoice, PayWhen } from './PaymentChoice';
 import { PaywallSheet } from './PaywallSheet';
+import { Accordion, Money } from './motion';
 import { Text } from './Text';
 import { Button, Card, Chips, Field, Screen } from './ui';
 import { useApp } from '../context/AppContext';
@@ -463,9 +464,7 @@ export function BillForm({ kind }: { kind?: 'quotation' | 'delivery_challan' | '
         footer={
           <View style={styles.footerRow}>
             <View style={styles.flex}>
-              <Text style={styles.footerTotal} numberOfLines={1} adjustsFontSizeToFit>
-                {formatPaise(totals.totalPaise)}
-              </Text>
+              <Money paise={totals.totalPaise} style={styles.footerTotal} numberOfLines={1} adjustsFontSizeToFit />
               <Text style={styles.footerSub} numberOfLines={1}>
                 {taxTotal > 0 ? t('v3_includesGst').replace('{amount}', formatPaise(taxTotal)) : t('totalAmount')}
               </Text>
@@ -596,8 +595,7 @@ export function BillForm({ kind }: { kind?: 'quotation' | 'delivery_challan' | '
             <Text style={styles.extrasText}>{t('v3_moreOptions')}</Text>
             <Ionicons name={showExtras ? 'chevron-up' : 'chevron-down'} size={18} color={colors.primary} />
           </Pressable>
-          {showExtras ? (
-            <>
+          <Accordion open={showExtras} style={styles.extras}>
               {!isBill && docType !== 'proforma' ? null : (
                 <>
                   <Text style={styles.label}>{t('dueDate')}</Text>
@@ -660,8 +658,7 @@ export function BillForm({ kind }: { kind?: 'quotation' | 'delivery_challan' | '
                 <Text style={[styles.flex, styles.switchText]}>{t('roundOff')}</Text>
                 <Toggle value={roundOff} onChange={setRoundOff} />
               </View>
-            </>
-          ) : null}
+          </Accordion>
         </Card>
 
         {/* How the total is made */}
@@ -738,27 +735,28 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   row: { flexDirection: 'row', gap: 12 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  no: { fontSize: text.md, lineHeight: 21, fontWeight: '700', color: colors.text, ...tabular },
-  party: { fontSize: text.lg, lineHeight: 23, fontWeight: '700', color: colors.text },
+  no: { fontSize: text.md, lineHeight: 19, fontWeight: '700', color: colors.text, ...tabular },
+  party: { fontSize: text.lg, lineHeight: 20, fontWeight: '700', color: colors.text },
   sub: { fontSize: text.xs, lineHeight: 19, color: colors.muted },
   label: { fontSize: text.xs, fontWeight: '500', color: colors.muted },
   warn: { fontSize: text.xs, lineHeight: 18, color: '#7A3E06', backgroundColor: '#FEF3DC', padding: 10, borderRadius: radius.sm },
-  small: { height: 44, paddingHorizontal: 16, borderRadius: radius.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  small: { height: 40, paddingHorizontal: 16, borderRadius: radius.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
   smallText: { fontSize: text.sm, fontWeight: '700', color: colors.primary },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { minHeight: 44, maxWidth: '100%', paddingHorizontal: 14, borderRadius: radius.md, backgroundColor: colors.background, justifyContent: 'center' },
+  chip: { minHeight: 40, maxWidth: '100%', paddingHorizontal: 14, borderRadius: radius.md, backgroundColor: colors.background, justifyContent: 'center' },
   chipText: { fontSize: text.md, fontWeight: '500', color: colors.text },
   itemsCard: { paddingTop: 4 },
   advance: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#E4F4E9', borderRadius: radius.md, padding: 12 },
-  advanceTitle: { fontSize: text.md, lineHeight: 21, fontWeight: '500', color: '#0E5B2B' },
+  advanceTitle: { fontSize: text.md, lineHeight: 19, fontWeight: '500', color: '#0E5B2B' },
+  extras: { gap: 12 },
   extrasHead: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
-  extrasText: { flex: 1, fontSize: text.md, lineHeight: 21, fontWeight: '700', color: colors.primary },
-  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
-  switchText: { fontSize: text.md, lineHeight: 21, fontWeight: '500', color: colors.text },
+  extrasText: { flex: 1, fontSize: text.md, lineHeight: 19, fontWeight: '700', color: colors.primary },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 40 },
+  switchText: { fontSize: text.md, lineHeight: 19, fontWeight: '500', color: colors.text },
   sumRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
   sumLabel: { flexShrink: 1, fontSize: text.sm, lineHeight: 20, color: colors.muted },
   sumValue: { fontSize: text.sm, lineHeight: 20, color: colors.text, ...tabular },
   footerRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  footerTotal: { fontSize: text.xxl, lineHeight: 30, fontWeight: '700', color: colors.text, ...tabular },
+  footerTotal: { fontSize: text.xxl, lineHeight: 24, fontWeight: '700', color: colors.text, ...tabular },
   footerSub: { fontSize: text.xs, lineHeight: 18, color: colors.muted },
 });

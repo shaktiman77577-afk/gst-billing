@@ -20,7 +20,7 @@ import { colors, fontFamilyFor } from '../theme';
 // Phones with a large system font size still get bigger text, but capped so
 // layouts (buttons, rows, cards) don't break. A screen can pass its own
 // maxFontSizeMultiplier to override this.
-const MAX_FONT_SCALE = 1.2;
+const MAX_FONT_SCALE = 1.1;
 
 // Nested <Text> inside a bold <Text> should stay bold, like plain React
 // Native. The parent's font is passed down; a child only changes it when its

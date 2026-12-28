@@ -1,7 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSegments } from 'expo-router';
-import { Pressable, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Press } from './motion';
 import { Text } from './Text';
 import { colors, radius, shadowLg, spacing, text } from '../theme';
 
@@ -14,10 +15,10 @@ export function Fab({ label, onPress }: { label: string; onPress: () => void }) 
   const insets = useSafeAreaInsets();
   const bottom = spacing.lg + (inTabs ? 0 : insets.bottom);
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.fab, { bottom }, pressed && { opacity: 0.9 }]}>
+    <Press onPress={onPress} style={({ pressed }) => [styles.fab, { bottom }, pressed && { opacity: 0.9 }]}>
       <Ionicons name="add" size={20} color={colors.white} />
       <Text style={styles.label}>{label}</Text>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -31,7 +32,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     backgroundColor: colors.primary,
     paddingHorizontal: 18,
-    height: 48,
+    height: 42,
     borderRadius: radius.lg,
     ...shadowLg,
   },

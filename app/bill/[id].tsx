@@ -516,7 +516,7 @@ const styles = StyleSheet.create({
   flexOnly: { flex: 1 },
   content: { padding: 16, gap: 14, paddingBottom: 32 },
   summaryCard: { gap: 2 },
-  summaryParty: { fontSize: text.lg, lineHeight: 24, fontWeight: '700', color: colors.text, marginTop: 4 },
+  summaryParty: { fontSize: text.lg, lineHeight: 20, fontWeight: '700', color: colors.text, marginTop: 4 },
   partyLine: { fontSize: text.xs, lineHeight: 19, color: colors.muted },
   moneyBox: {
     flexDirection: 'row',
@@ -527,15 +527,15 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   moneyLabel: { fontSize: text.xs, lineHeight: 19, color: colors.muted },
-  moneyValue: { fontSize: 22, lineHeight: 28, fontWeight: '700', color: colors.text, fontVariant: ['tabular-nums'] },
+  moneyValue: { fontSize: 18, lineHeight: 24, fontWeight: '700', color: colors.text, fontVariant: ['tabular-nums'] },
   actBtn: {
-    flex: 1,
-    height: 50,
+    flexGrow: 1, // each takes the room its word needs
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 6,
+    paddingHorizontal: 10,
     borderRadius: radius.md,
     backgroundColor: colors.primarySoft,
   },
@@ -581,7 +581,7 @@ const styles = StyleSheet.create({
   refLink: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
   refText: { fontSize: text.sm, fontWeight: '500', color: colors.primary },
   cardLabel: { fontSize: text.xs, fontWeight: '500', color: colors.muted },
-  partyName: { fontSize: 16, fontWeight: '500', color: colors.text, marginTop: -4 },
+  partyName: { fontSize: 14, fontWeight: '500', color: colors.text, marginTop: -4 },
   meta: { fontSize: text.xs, lineHeight: 19, color: colors.muted },
   line: {
     flexDirection: 'row',

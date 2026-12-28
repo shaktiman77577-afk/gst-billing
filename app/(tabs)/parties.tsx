@@ -178,7 +178,7 @@ const styles = StyleSheet.create({
   },
   total: { flex: 1, gap: 2 },
   totalLabel: { fontSize: text.xs, lineHeight: 16, color: colors.muted },
-  totalValue: { fontSize: 17, lineHeight: 22, fontWeight: '700', ...tabular },
+  totalValue: { fontSize: 15, lineHeight: 19, fontWeight: '700', ...tabular },
   divider: { width: 1, backgroundColor: colors.border, marginHorizontal: spacing.lg },
   row: {
     flexDirection: 'row',

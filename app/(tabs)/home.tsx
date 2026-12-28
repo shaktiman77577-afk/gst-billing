@@ -3,11 +3,12 @@ import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BillRow } from '../../src/components/BillRow';
 import { EmptyState } from '../../src/components/EmptyState';
 import { GstDeadlinesCard } from '../../src/components/GstDeadlinesCard';
+import { FadeIn, Money, Press } from '../../src/components/motion';
 import { Text } from '../../src/components/Text';
 import { useApp } from '../../src/context/AppContext';
 import { InvoiceListRow, recentBills } from '../../src/db/invoices';
@@ -90,7 +91,7 @@ export default function HomeScreen() {
   return (
     <View style={styles.flex}>
       <StatusBar style="dark" />
-      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <View style={styles.headText}>
           <Text style={styles.bizName} numberOfLines={1}>
             {business?.name ?? ''}
@@ -104,20 +105,20 @@ export default function HomeScreen() {
             </Text>
           ) : null}
         </View>
-        <Pressable
+        <Press
           onPress={() => router.push('/search')}
           accessibilityLabel={t('v3_searchAll')}
           style={({ pressed }) => [styles.headBtn, pressed && styles.pressed]}
         >
           <Ionicons name="search" size={21} color={colors.primary} />
-        </Pressable>
-        <Pressable
+        </Press>
+        <Press
           onPress={() => router.navigate('/more')}
           accessibilityLabel={t('v3_menu')}
           style={({ pressed }) => [styles.headBtn, styles.avatar, pressed && styles.pressed]}
         >
           <Text style={styles.avatarText}>{initials}</Text>
-        </Pressable>
+        </Press>
       </View>
 
       <ScrollView
@@ -126,42 +127,36 @@ export default function HomeScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />}
       >
         <View style={styles.money}>
-          <Pressable style={styles.moneyRow} onPress={() => router.navigate('/parties')}>
+          <Press style={styles.moneyRow} onPress={() => router.navigate('/parties')}>
             <View style={{ flex: 1.25 }}>
               <Text style={styles.moneyLabel}>{t('v3_willGet')}</Text>
-              <Text style={styles.moneyBig} numberOfLines={1} adjustsFontSizeToFit>
-                {formatPaise(totals.toCollect)}
-              </Text>
+              <Money paise={totals.toCollect} style={styles.moneyBig} numberOfLines={1} adjustsFontSizeToFit />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.moneyLabel}>{t('v3_willGive')}</Text>
-              <Text style={styles.moneySmall} numberOfLines={1} adjustsFontSizeToFit>
-                {formatPaise(totals.toPay)}
-              </Text>
+              <Money paise={totals.toPay} style={styles.moneySmall} numberOfLines={1} adjustsFontSizeToFit />
             </View>
-          </Pressable>
+          </Press>
           <View style={styles.payRow}>
-            <Pressable
+            <Press
               onPress={() => router.push({ pathname: '/payment/new', params: { direction: 'in' } })}
               style={({ pressed }) => [styles.payBtn, styles.payIn, pressed && styles.pressed]}
             >
               <Text style={[styles.payText, { color: colors.primary }]}>{t('paymentIn')}</Text>
-            </Pressable>
-            <Pressable
+            </Press>
+            <Press
               onPress={() => router.push({ pathname: '/payment/new', params: { direction: 'out' } })}
               style={({ pressed }) => [styles.payBtn, styles.payOut, pressed && styles.pressed]}
             >
               <Text style={[styles.payText, { color: colors.white }]}>{t('paymentOut')}</Text>
-            </Pressable>
+            </Press>
           </View>
         </View>
 
-        <Pressable style={({ pressed }) => [styles.stats, pressed && styles.pressed]} onPress={() => router.push('/reports')}>
+        <Press style={({ pressed }) => [styles.stats, pressed && styles.pressed]} onPress={() => router.push('/reports')}>
           <View style={styles.flexOnly}>
             <Text style={styles.statLabel}>{t('v3_salesIn').replace('{month}', monthName)}</Text>
-            <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
-              {formatPaise(month.totalPaise)}
-            </Text>
+            <Money paise={month.totalPaise} style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit />
           </View>
           {business?.gst_registered ? (
             <View style={styles.flexOnly}>
@@ -171,7 +166,7 @@ export default function HomeScreen() {
               </Text>
             </View>
           ) : null}
-        </Pressable>
+        </Press>
 
         {alerts.overdueCount > 0 ? (
           <AlertLine
@@ -190,13 +185,13 @@ export default function HomeScreen() {
           />
         ) : null}
 
-        <View style={styles.card}>
+        <FadeIn style={styles.card}>
           <View style={styles.cardHead}>
             <Text style={styles.cardTitle}>{t('recentBills')}</Text>
             {recent?.length ? (
-              <Pressable onPress={() => router.navigate('/bills')} hitSlop={12}>
+              <Press onPress={() => router.navigate('/bills')} hitSlop={12}>
                 <Text style={styles.link}>{t('v3_seeAll')}</Text>
-              </Pressable>
+              </Press>
             ) : null}
           </View>
           {recent === null ? null : recent.length === 0 ? (
@@ -208,7 +203,7 @@ export default function HomeScreen() {
               </View>
             ))
           )}
-        </View>
+        </FadeIn>
 
         <GstDeadlinesCard key={language ?? 'en'} />
       </ScrollView>
@@ -218,10 +213,10 @@ export default function HomeScreen() {
 
 function AlertLine({ text: label, action, onPress }: { text: string; action: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.alert, pressed && styles.pressed]}>
+    <Press onPress={onPress} style={({ pressed }) => [styles.alert, pressed && styles.pressed]}>
       <Text style={styles.alertText}>{label}</Text>
       <Text style={styles.alertAction}>{action}</Text>
-    </Pressable>
+    </Press>
   );
 }
 
@@ -229,21 +224,21 @@ const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
   flexOnly: { flex: 1, minWidth: 0 },
   pressed: { opacity: 0.75 },
-  content: { padding: spacing.lg, gap: 14, paddingBottom: 28 },
+  content: { padding: spacing.lg, gap: 10, paddingBottom: 28 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     backgroundColor: colors.card,
     paddingHorizontal: spacing.lg,
-    paddingBottom: 12,
+    paddingBottom: 10,
   },
   headText: { flex: 1, minWidth: 0 },
-  bizName: { fontSize: text.xl, lineHeight: 26, fontWeight: '700', color: colors.text },
-  cloud: { fontSize: text.xs, lineHeight: 18, fontWeight: '500', color: colors.success },
+  bizName: { fontSize: text.xl, lineHeight: 22, fontWeight: '700', color: colors.text },
+  cloud: { fontSize: text.xs, lineHeight: 16, fontWeight: '500', color: colors.success },
   headBtn: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     borderRadius: radius.md,
     backgroundColor: colors.primarySoft,
     alignItems: 'center',
@@ -252,20 +247,20 @@ const styles = StyleSheet.create({
   avatar: { backgroundColor: colors.primary },
   avatarText: { fontSize: 15, fontWeight: '700', color: colors.white },
 
-  money: { backgroundColor: colors.primary, borderRadius: radius.lg + 2, padding: 18, gap: 16 },
+  money: { backgroundColor: colors.primary, borderRadius: radius.lg + 2, padding: 14, gap: 12 },
   moneyRow: { flexDirection: 'row', gap: 16 },
-  moneyLabel: { fontSize: text.sm, lineHeight: 20, color: '#D5DFF7' },
-  moneyBig: { fontSize: text.display, lineHeight: 38, fontWeight: '700', letterSpacing: -0.5, color: colors.white, ...tabular },
-  moneySmall: { fontSize: 20, lineHeight: 38, fontWeight: '700', color: colors.white, ...tabular },
+  moneyLabel: { fontSize: text.sm, lineHeight: 18, color: '#D5DFF7' },
+  moneyBig: { fontSize: text.display, lineHeight: 30, fontWeight: '700', letterSpacing: -0.5, color: colors.white, ...tabular },
+  moneySmall: { fontSize: 17, lineHeight: 30, fontWeight: '700', color: colors.white, ...tabular },
   payRow: { flexDirection: 'row', gap: 10 },
-  payBtn: { flex: 1, height: 48, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  payBtn: { flex: 1, height: 42, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   payIn: { backgroundColor: colors.white },
   payOut: { borderWidth: 1, borderColor: '#7F97D3' },
   payText: { fontSize: text.md, fontWeight: '700' },
 
-  stats: { flexDirection: 'row', gap: 12, backgroundColor: colors.card, borderRadius: radius.lg, paddingHorizontal: 16, paddingVertical: 14 },
-  statLabel: { fontSize: text.xs, lineHeight: 18, color: colors.muted },
-  statValue: { fontSize: 19, lineHeight: 26, fontWeight: '700', color: colors.text, ...tabular },
+  stats: { flexDirection: 'row', gap: 12, backgroundColor: colors.card, borderRadius: radius.lg, paddingHorizontal: 14, paddingVertical: 11 },
+  statLabel: { fontSize: text.xs, lineHeight: 16, color: colors.muted },
+  statValue: { fontSize: 16, lineHeight: 22, fontWeight: '700', color: colors.text, ...tabular },
 
   alert: {
     flexDirection: 'row',
@@ -273,16 +268,16 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: '#FEF3DC',
     borderRadius: radius.lg,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    minHeight: 42,
   },
-  alertText: { flex: 1, fontSize: text.md, lineHeight: 21, fontWeight: '500', color: '#7A3E06' },
+  alertText: { flex: 1, fontSize: text.md, lineHeight: 19, fontWeight: '500', color: '#7A3E06' },
   alertAction: { fontSize: text.md, fontWeight: '700', color: '#7A3E06' },
 
-  card: { backgroundColor: colors.card, borderRadius: radius.lg, paddingHorizontal: 16, paddingVertical: 4 },
-  cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 46 },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+  card: { backgroundColor: colors.card, borderRadius: radius.lg, paddingHorizontal: 14, paddingVertical: 2 },
+  cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 42 },
+  cardTitle: { fontSize: 14, fontWeight: '700', color: colors.text },
   link: { fontSize: text.sm, fontWeight: '700', color: colors.primary },
   rowSep: { borderTopWidth: 1, borderTopColor: colors.divider },
 });

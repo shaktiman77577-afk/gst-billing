@@ -3,7 +3,8 @@
 // { preset, from, to } (or null when the caller allows clearing).
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Sheet } from './motion';
 import { Text } from './Text';
 import { useApp } from '../context/AppContext';
 import { DateField } from './DateField';
@@ -58,11 +59,8 @@ export function DateRangePicker({ visible, onClose, value, onApply, allowClear =
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <View style={styles.backdrop}>
-        <Pressable style={styles.backdropPress} onPress={onClose} />
+    <Sheet visible={visible} onClose={onClose}>
         <View style={styles.sheet}>
-          <View style={styles.handle} />
           {showCustom ? (
             // Custom range gets its own panel so the From/To fields are always
             // on screen (they used to open below the list, out of view).
@@ -131,33 +129,12 @@ export function DateRangePicker({ visible, onClose, value, onApply, allowClear =
             <Button variant="text" label={t('dr_clear')} onPress={() => onApply(null)} />
           ) : null}
         </View>
-      </View>
-    </Modal>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15, 23, 42, 0.55)' },
-  backdropPress: { flex: 1 },
-  sheet: {
-    backgroundColor: colors.card,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    padding: 20,
-    paddingBottom: 28,
-    gap: 12,
-    maxHeight: '82%',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  handle: {
-    width: 44,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: colors.border,
-    alignSelf: 'center',
-    marginBottom: 4,
-  },
+  sheet: { paddingHorizontal: 18, gap: 10, flexShrink: 1 },
   title: { fontSize: text.lg, fontWeight: '700', color: colors.text, textAlign: 'center' },
   list: { marginHorizontal: -4 },
   row: {

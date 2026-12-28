@@ -6,8 +6,10 @@ import { useApp } from '../context/AppContext';
 import { formatQty, GST_RATES, roundQty } from '../db/items';
 import { LineDraft } from '../db/invoices';
 import { LineResult } from '../lib/gst';
+import { haptic } from '../lib/haptics';
 import { formatPaise, paiseToInput, toPaise } from '../lib/money';
 import { colors, radius, tabular, text } from '../theme';
+import { Accordion, Foldable } from './motion';
 import { Chips } from './ui';
 
 type Props = {
@@ -28,6 +30,7 @@ const discountText = (l: LineDraft) =>
 export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Props) {
   const { t } = useApp();
   const [open, setOpen] = useState(false);
+  const [folding, setFolding] = useState(false); // on its way out
   const [qtyText, setQtyText] = useState(formatQty(line.qty));
   const [rateText, setRateText] = useState(paiseToInput(line.ratePaise));
   const [discText, setDiscText] = useState(discountText(line));
@@ -48,8 +51,14 @@ export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Pro
   const step = (d: number) => {
     const next = roundQty(line.qty + d);
     if (next <= 0) return; // the last one is taken off with the bin, never by accident
+    haptic.tick();
     setQtyText(formatQty(next));
     onChange({ qty: next });
+  };
+
+  const remove = () => {
+    haptic.tap();
+    setFolding(true);
   };
 
   const onDiscount = (value: string, type = line.discountType) => {
@@ -73,7 +82,7 @@ export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Pro
     .join(', ');
 
   return (
-    <View style={styles.wrap}>
+    <Foldable style={styles.wrap} folding={folding} onFolded={onRemove}>
       <View style={styles.top}>
         <Pressable
           onPress={() => setOpen((o) => !o)}
@@ -93,7 +102,7 @@ export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Pro
         </Pressable>
         <View style={styles.stepper}>
           <Pressable
-            onPress={() => (line.qty > 1 ? step(-1) : onRemove())}
+            onPress={() => (line.qty > 1 ? step(-1) : remove())}
             accessibilityLabel={line.qty > 1 ? `${t('v3_less')} ${line.name}` : `${t('v3_removeItem')} ${line.name}`}
             style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.6 }]}
           >
@@ -124,8 +133,7 @@ export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Pro
         </View>
       </View>
 
-      {open ? (
-        <View style={styles.editor}>
+      <Accordion open={open} style={styles.editor}>
           <View style={styles.row}>
             <View style={styles.flex}>
               <Text style={styles.label}>{t('rate')} (₹)</Text>
@@ -183,38 +191,37 @@ export function BillLineCard({ line, result, applyGst, onChange, onRemove }: Pro
               />
             </>
           ) : null}
-          <Pressable onPress={onRemove} style={({ pressed }) => [styles.remove, pressed && { opacity: 0.6 }]}>
+          <Pressable onPress={remove} style={({ pressed }) => [styles.remove, pressed && { opacity: 0.6 }]}>
             <Ionicons name="trash-outline" size={17} color={colors.danger} />
             <Text style={styles.removeText}>{t('v3_removeItem')}</Text>
           </Pressable>
-        </View>
-      ) : null}
-    </View>
+      </Accordion>
+    </Foldable>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { borderBottomWidth: 1, borderBottomColor: colors.divider, paddingVertical: 12, gap: 12 },
+  wrap: { borderBottomWidth: 1, borderBottomColor: colors.divider, paddingVertical: 10 },
   flex: { flex: 1, minWidth: 0 },
   top: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   info: { flex: 1, minWidth: 0 },
-  name: { fontSize: 16, lineHeight: 22, fontWeight: '500', color: colors.text },
+  name: { fontSize: 14, lineHeight: 19, fontWeight: '500', color: colors.text },
   sub: { fontSize: text.xs, lineHeight: 18, color: colors.muted, ...tabular },
   amountRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
-  amount: { fontSize: 16, lineHeight: 24, fontWeight: '700', color: colors.text, marginRight: 8, ...tabular },
+  amount: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: colors.text, marginRight: 8, ...tabular },
   edit: { fontSize: text.xs, fontWeight: '700', color: colors.primary },
   stepper: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.primarySoft, borderRadius: radius.md + 2 },
-  stepBtn: { width: 42, height: 48, alignItems: 'center', justifyContent: 'center' },
+  stepBtn: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
   qtyInput: {
     width: 50,
     textAlign: 'center',
     fontWeight: '700',
-    fontSize: 17,
+    fontSize: 15,
     color: colors.text,
     paddingVertical: 6,
     paddingHorizontal: 0,
   },
-  editor: { gap: 10, backgroundColor: colors.background, borderRadius: radius.md, padding: 12 },
+  editor: { gap: 10, marginTop: 10, backgroundColor: colors.background, borderRadius: radius.md, padding: 12 },
   row: { flexDirection: 'row', gap: 10 },
   label: { fontSize: text.xs, fontWeight: '500', color: colors.muted, marginBottom: 4 },
   input: {
@@ -223,8 +230,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.card,
     paddingHorizontal: 12,
-    minHeight: 48,
-    fontSize: 16,
+    minHeight: 42,
+    fontSize: 14,
     color: colors.text,
   },
   discRow: { flexDirection: 'row', gap: 6 },
@@ -236,6 +243,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   unitText: { fontWeight: '700', color: colors.primary, fontSize: text.md },
-  remove: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, alignSelf: 'flex-start' },
+  remove: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, alignSelf: 'flex-start' },
   removeText: { fontSize: text.sm, fontWeight: '700', color: colors.danger },
 });
