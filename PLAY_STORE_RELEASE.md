@@ -42,7 +42,7 @@ Supabase → Table Editor → `app_config` (row id 1):
 - `latest_version_code` = naya versionCode → purane app mein "Update available" popup.
 - `min_version_code` = naya versionCode → purane app **band** ("Please update").
 - ⚠️ `min_version_code` sirf tab badhao jab naya version Play Store pe **live** ho jaye.
-- versionCode: v1.0.0 = **100**, v1.1.0 = **110**.
+- versionCode: v1.0.0 = **100**, v1.1.0 = **110**, v1.1.1 = **111** (mic, camera aur overlay permission hatayi).
 
 ## G. Plans aur payment (v1.1.0)
 - On/Off: selectionlab.in admin → **App Content** → **GST Billing App**. App update nahi chahiye.
